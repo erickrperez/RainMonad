@@ -13,9 +13,22 @@ const app = new Hono<{ Bindings: Env }>();
 app.get("/api/health", (c) => c.json({ ok: true }));
 
 // GET /api/stream/:taskId — WebSocket upgrade, proxied to the task's LedgerRoom DO.
+// Backfills from chain first if this DO instance has no local state yet
+// (e.g. evicted, or a cold connect to a taskId from another session) — the
+// projection is chain-durable, not dependent on this DO instance surviving.
 app.get("/api/stream/:taskId", async (c) => {
   const stub = c.env.LEDGER_ROOM.getByName(c.req.param("taskId"));
+  await stub.ensureBackfilled();
   return stub.fetch(c.req.raw);
+});
+
+// POST /api/run/:taskId/resync — presenter-triggered: wipe the DO's local
+// receipts and rebuild them purely from on-chain logs, to prove the chain
+// (not app memory) is the source of truth.
+app.post("/api/run/:taskId/resync", async (c) => {
+  const stub = c.env.LEDGER_ROOM.getByName(c.req.param("taskId"));
+  const result = await stub.resyncFromChain();
+  return c.json(result, result.ok ? 200 : 404);
 });
 
 // The x402 resource server is expensive to construct (facilitator sync) and

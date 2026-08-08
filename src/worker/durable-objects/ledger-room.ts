@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
 import type { Receipt, Projection, TranscriptEntry, RunState } from "../../lib/types.ts";
+import { PolicyLedgerClient } from "../chain/ledger.ts";
 
 /**
  * Single-task projection room. One instance per taskId (`getByName(taskId)`),
@@ -317,6 +318,62 @@ export class LedgerRoom extends DurableObject<Env> {
       transcript,
       runState: await this.getRunState(),
     };
+  }
+
+  // --- Chain-log backfill (PRD §11/§23: the projection is chain-durable) ---
+
+  /**
+   * Wipes and rebuilds `policy` + `receipts` purely from on-chain event
+   * logs. Card cosmetics (last4, cap) and `reservationId` never lived on
+   * chain, so a resync drops them — the money and outcomes it restores are
+   * exactly what the contract enforces, which is the part that matters.
+   */
+  async resyncFromChain(): Promise<{ ok: boolean; receiptCount: number }> {
+    const taskId = this.ctx.id.name;
+    if (!taskId) return { ok: false, receiptCount: 0 };
+
+    const ledger = new PolicyLedgerClient(this.env);
+    const { policy, receipts } = await ledger.getTaskEvents(taskId as `0x${string}`);
+    if (!policy) return { ok: false, receiptCount: 0 };
+
+    this.ctx.storage.sql.exec("DELETE FROM receipts WHERE task_id = ?", taskId);
+    this.ctx.storage.sql.exec("DELETE FROM policy WHERE task_id = ?", taskId);
+    await this.setPolicy({
+      taskId,
+      operator: policy.operator,
+      budgetCents: Number(policy.budgetCents),
+      allowedMccs: policy.allowedMccs,
+      expiresAt: Number(policy.expiresAt),
+      intent: policy.intent,
+      txHash: policy.txHash,
+      blockNumber: Number(policy.blockNumber),
+    });
+    for (const r of receipts) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO receipts (seq, task_id, rail, outcome, amount_cents, payee_label, mcc, spent_to_date, detail, tx_hash, reservation_id, card_last4, card_cap_cents, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+        r.seq,
+        taskId,
+        r.rail,
+        r.outcome,
+        Number(r.amountCents),
+        r.payeeLabel,
+        r.mcc,
+        Number(r.spentToDate),
+        r.detail,
+        r.txHash,
+        Date.now(),
+      );
+    }
+    await this.broadcast();
+    return { ok: true, receiptCount: receipts.length };
+  }
+
+  /** No-op if this DO already has state — only backfills a genuinely empty (e.g. evicted) instance. */
+  async ensureBackfilled(): Promise<void> {
+    const hasPolicy = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM policy").one().n > 0;
+    if (hasPolicy) return;
+    await this.resyncFromChain();
   }
 
   // --- WebSocket hibernation (live feed for the dashboard) ---

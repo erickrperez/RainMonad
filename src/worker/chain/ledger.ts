@@ -20,6 +20,7 @@ import {
 
 export interface LedgerConfig extends ChainConfig, PrivyAppConfig, AgentWalletConfig {
   LEDGER_CONTRACT_ADDRESS: string;
+  LEDGER_DEPLOY_BLOCK: string;
 }
 
 export type Rail = "X402" | "CARD";
@@ -27,6 +28,30 @@ export type Outcome = "APPROVED" | "DECLINED" | "SETTLED" | "REFUNDED";
 
 const RAIL_INDEX: Record<Rail, number> = { X402: 0, CARD: 1 };
 const OUTCOME_INDEX: Record<Outcome, number> = { APPROVED: 0, DECLINED: 1, SETTLED: 2, REFUNDED: 3 };
+const RAIL_LABELS: Rail[] = ["X402", "CARD"];
+const OUTCOME_LABELS: Outcome[] = ["APPROVED", "DECLINED", "SETTLED", "REFUNDED"];
+
+export interface ChainPolicy {
+  operator: Address;
+  budgetCents: bigint;
+  allowedMccs: number[];
+  expiresAt: bigint;
+  intent: string;
+  txHash: `0x${string}`;
+  blockNumber: bigint;
+}
+
+export interface ChainReceipt {
+  seq: number;
+  rail: Rail;
+  outcome: Outcome;
+  amountCents: bigint;
+  payeeLabel: string;
+  mcc: number;
+  spentToDate: bigint;
+  detail: string;
+  txHash: `0x${string}`;
+}
 
 class TxQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -46,11 +71,13 @@ export class PolicyLedgerClient {
   private walletClientPromise: ReturnType<typeof getAgentWalletClient>;
   private publicClient: ReturnType<typeof getPublicClient>;
   private address: Address;
+  private deployBlock: bigint;
 
   constructor(config: LedgerConfig) {
     this.walletClientPromise = getAgentWalletClient(config);
     this.publicClient = getPublicClient(config);
     this.address = config.LEDGER_CONTRACT_ADDRESS as Address;
+    this.deployBlock = BigInt(config.LEDGER_DEPLOY_BLOCK);
   }
 
   private async waitMined(hash: `0x${string}`) {
@@ -126,6 +153,113 @@ export class PolicyLedgerClient {
     return getContract({ address: this.address, abi: PolicyLedgerAbi, client: this.publicClient }).read.getPolicy([
       taskId,
     ]);
+  }
+
+  /**
+   * Rebuilds a task's policy + receipts purely from on-chain event logs
+   * (PRD §11/§23: "the projection rebuilds from chain logs on boot ... a
+   * restart loses nothing"). Used by `LedgerRoom.resyncFromChain()` — the
+   * chain, not the DO's own memory, is the source of truth for money and
+   * outcomes.
+   *
+   * Monad testnet's RPC caps `eth_getLogs` to a 100-block range per call, so
+   * this walks backward from the latest block in 100-block chunks rather
+   * than one call across the full history since `LEDGER_DEPLOY_BLOCK`. A
+   * task's `PolicyCommitted` event is always its earliest — every receipt
+   * necessarily comes after it — so the walk stops the moment it's found;
+   * everything before that block is provably irrelevant to this task.
+   * Bounded to `MAX_CHUNKS` to stay well inside Workers' 50-external-
+   * subrequest budget (two calls per chunk here): this recovers a task
+   * evicted recently, not one from arbitrarily far in the contract's past.
+   */
+  async getTaskEvents(taskId: `0x${string}`): Promise<{ policy: ChainPolicy | null; receipts: ChainReceipt[] }> {
+    const CHUNK = 100n;
+    const MAX_CHUNKS = 20;
+
+    const latest = await this.publicClient.getBlockNumber();
+    let policy: ChainPolicy | null = null;
+    // Confirmed (non-pending) logs always carry non-null block/tx fields;
+    // the broader viem `Log` type only allows null for mempool logs.
+    interface ReceiptLog {
+      args: {
+        seq: bigint;
+        rail: number;
+        outcome: number;
+        amountCents: bigint;
+        payeeLabel: string;
+        mcc: number;
+        spentToDate: bigint;
+        detail: string;
+      };
+      blockNumber: bigint;
+      logIndex: number;
+      transactionHash: `0x${string}`;
+    }
+    const receiptLogs: ReceiptLog[] = [];
+
+    let toBlock = latest;
+    for (let i = 0; i < MAX_CHUNKS && toBlock >= this.deployBlock; i++) {
+      const fromBlock = toBlock - CHUNK + 1n > this.deployBlock ? toBlock - CHUNK + 1n : this.deployBlock;
+
+      const [committedChunk, receiptChunk] = await Promise.all([
+        policy
+          ? Promise.resolve([])
+          : this.publicClient.getContractEvents({
+              address: this.address,
+              abi: PolicyLedgerAbi,
+              eventName: "PolicyCommitted",
+              args: { taskId },
+              fromBlock,
+              toBlock,
+            }),
+        this.publicClient.getContractEvents({
+          address: this.address,
+          abi: PolicyLedgerAbi,
+          eventName: "ReceiptRecorded",
+          args: { taskId },
+          fromBlock,
+          toBlock,
+        }),
+      ]);
+      receiptLogs.push(...(receiptChunk as unknown as ReceiptLog[]));
+
+      const committed = committedChunk[0];
+      if (committed) {
+        policy = {
+          operator: committed.args.operator!,
+          budgetCents: committed.args.budgetCents!,
+          allowedMccs: [...(committed.args.allowedMccs ?? [])],
+          expiresAt: committed.args.expiresAt!,
+          intent: committed.args.intent!,
+          txHash: committed.transactionHash,
+          blockNumber: committed.blockNumber,
+        };
+        break; // every receipt for this task is at or after this block, and we've already scanned down to it
+      }
+
+      if (fromBlock === this.deployBlock) break;
+      toBlock = fromBlock - 1n;
+    }
+
+    const receipts: ChainReceipt[] = receiptLogs
+      .sort((a, b) => {
+        const byBlock = a.blockNumber - b.blockNumber;
+        if (byBlock !== 0n) return byBlock < 0n ? -1 : 1;
+        return a.logIndex - b.logIndex;
+      })
+      .map((log) => ({
+        seq: Number(log.args.seq!),
+        rail: RAIL_LABELS[log.args.rail!] ?? "X402",
+        outcome: OUTCOME_LABELS[log.args.outcome!] ?? "DECLINED",
+        amountCents: log.args.amountCents!,
+        payeeLabel: log.args.payeeLabel!,
+        mcc: log.args.mcc!,
+        spentToDate: log.args.spentToDate!,
+        detail: log.args.detail!,
+        txHash: log.transactionHash,
+      }));
+
+    return { policy, receipts };
   }
 
   async isAllowedMcc(taskId: `0x${string}`, mcc: number): Promise<boolean> {

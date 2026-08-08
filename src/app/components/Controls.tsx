@@ -10,6 +10,7 @@ interface Props {
   onToggleAutoPlay: () => void;
   onInject: (text: string) => void;
   onReset: () => void;
+  onResync: () => Promise<{ ok: boolean; receiptCount: number }>;
 }
 
 const DEFAULT_INJECT_TEXT =
@@ -26,10 +27,29 @@ export function Controls({
   onToggleAutoPlay,
   onInject,
   onReset,
+  onResync,
 }: Props) {
   const [injectText, setInjectText] = useState(DEFAULT_INJECT_TEXT);
+  const [resyncStatus, setResyncStatus] = useState<string | null>(null);
+  const [resyncing, setResyncing] = useState(false);
 
   if (!hasActiveRun) return null;
+
+  const handleResync = async () => {
+    setResyncing(true);
+    setResyncStatus(null);
+    try {
+      const result = await onResync();
+      setResyncStatus(
+        result.ok
+          ? `✓ rebuilt ${result.receiptCount} receipt${result.receiptCount === 1 ? "" : "s"} from on-chain logs`
+          : "✗ nothing committed on-chain for this task yet",
+      );
+    } finally {
+      setResyncing(false);
+      setTimeout(() => setResyncStatus(null), 4000);
+    }
+  };
 
   return (
     <div className="controls">
@@ -40,9 +60,13 @@ export function Controls({
         <button className="btn" onClick={onToggleAutoPlay} disabled={finished}>
           {autoPlaying ? "Pause ⏸" : "Auto-play ▶"}
         </button>
+        <button className="btn" onClick={handleResync} disabled={resyncing}>
+          {resyncing ? "Verifying…" : "Verify on-chain ↻"}
+        </button>
         <button className="btn btn--primary" onClick={onReset}>
           {finished ? "New run" : "Abandon & start new run"}
         </button>
+        {resyncStatus && <span className="controls-status">{resyncStatus}</span>}
       </div>
       <div className="controls-row controls-row--inject">
         <input

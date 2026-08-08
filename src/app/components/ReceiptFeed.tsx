@@ -56,7 +56,7 @@ export function ReceiptFeed({ receipts, explorerBase, onRefund }: Props) {
                 </a>
               )}
             </div>
-            {r.outcome === "SETTLED" && r.rail === "CARD" && onRefund && (
+            {r.outcome === "SETTLED" && r.rail === "CARD" && r.reservationId && onRefund && (
               <button className="receipt-refund-btn" onClick={() => onRefund(r)}>
                 Refund
               </button>

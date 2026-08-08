@@ -22,4 +22,5 @@ export const api = {
   inject: (taskId: string, text: string) => post<{ ok: boolean }>("/api/inject", { taskId, text }),
   refund: (taskId: string, receiptSeq: number, amountCents: number) =>
     post<{ ok: boolean; error?: string }>("/api/refund", { taskId, receiptSeq, amountCents }),
+  resync: (taskId: string) => post<{ ok: boolean; receiptCount: number }>(`/api/run/${taskId}/resync`, {}),
 };

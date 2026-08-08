@@ -16,8 +16,15 @@ const EXPLORER_BASE = "https://monadvision.com";
 // single-step at any point; auto-play never forces the run to completion.
 const STEP_PACING_MS = 1100;
 
+function taskIdFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("task");
+}
+
 export function App() {
-  const [taskId, setTaskId] = useState<string | null>(null);
+  // Seeded from ?task=<id> so a page reload mid-run reconnects to the same
+  // run instead of losing it — and, if the DO instance was ever evicted,
+  // exercises the exact chain-backfill path `ensureBackfilled()` provides.
+  const [taskId, setTaskId] = useState<string | null>(taskIdFromUrl);
   const [submitting, setSubmitting] = useState(false);
   const [stepping, setStepping] = useState(false);
   const [autoPlaying, setAutoPlaying] = useState(false);
@@ -53,6 +60,7 @@ export function App() {
       const { taskId: newTaskId } = await api.startRun(values);
       setTaskId(newTaskId);
       setAutoPlaying(true);
+      window.history.replaceState(null, "", `?task=${newTaskId}`);
     } finally {
       setSubmitting(false);
     }
@@ -69,6 +77,7 @@ export function App() {
   const handleReset = useCallback(() => {
     setAutoPlaying(false);
     setTaskId(null);
+    window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
   const handleRefund = useCallback(
@@ -134,6 +143,7 @@ export function App() {
         onToggleAutoPlay={() => setAutoPlaying((p) => !p)}
         onInject={handleInject}
         onReset={handleReset}
+        onResync={() => api.resync(taskId!)}
       />
     </main>
   );

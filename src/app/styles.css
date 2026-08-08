@@ -586,6 +586,12 @@ a:focus-visible {
   align-items: center;
 }
 
+.controls-status {
+  align-self: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
 .controls-row--inject .field-input {
   flex: 1;
 }
