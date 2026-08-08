@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "../env";
-import type { Receipt, Projection } from "../../lib/types";
+import type { Env } from "../env.ts";
+import type { Receipt, Projection } from "../../lib/types.ts";
 
 /**
  * Single-task projection room. One instance per taskId (`getByName(taskId)`),

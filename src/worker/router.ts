@@ -1,12 +1,12 @@
 // The router — the only component that touches money (PRD §9). The LLM
 // never calls Rain or x402 directly; it emits Intents, and this module
 // decides the rail, executes, and receipts every outcome.
-import type { Intent, Rail, Outcome } from "../lib/types";
-import { PolicyLedgerClient, type LedgerConfig } from "./chain/ledger";
-import { buildSessionId } from "./rain/session";
-import * as rain from "./rain/client";
-import type { RainConfig } from "./rain/client";
-import { getX402FetchClient, type BuyerConfig } from "./x402/buyer";
+import type { Intent, Rail, Outcome } from "../lib/types.ts";
+import { PolicyLedgerClient, type LedgerConfig } from "./chain/ledger.ts";
+import { buildSessionId } from "./rain/session.ts";
+import * as rain from "./rain/client.ts";
+import type { RainConfig } from "./rain/client.ts";
+import { getX402FetchClient, type BuyerConfig } from "./x402/buyer.ts";
 import { decodePaymentResponseHeader } from "@x402/core/http";
 
 export interface RouterConfig extends LedgerConfig, BuyerConfig {

@@ -9,7 +9,7 @@ import { x402Client } from "@x402/core/client";
 import type { PaymentPolicy } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
-import { getAgentAccount, type AgentWalletConfig, type PrivyAppConfig } from "../wallets/privy";
+import { getAgentAccount, type AgentWalletConfig, type PrivyAppConfig } from "../wallets/privy.ts";
 
 export interface BuyerConfig extends PrivyAppConfig, AgentWalletConfig {
   MONAD_RPC_URL: string;

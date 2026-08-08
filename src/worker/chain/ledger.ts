@@ -9,14 +9,14 @@
 // against confirmed state. Monad's ~0.6s finality (PRD §1) keeps the cost
 // of waiting small; a short poll interval keeps the subrequest count low.
 import { getContract, type Address } from "viem";
-import { PolicyLedgerAbi } from "./abi";
+import { PolicyLedgerAbi } from "./abi.ts";
 import {
   getAgentWalletClient,
   getPublicClient,
   type ChainConfig,
   type PrivyAppConfig,
   type AgentWalletConfig,
-} from "../wallets/privy";
+} from "../wallets/privy.ts";
 
 export interface LedgerConfig extends ChainConfig, PrivyAppConfig, AgentWalletConfig {
   LEDGER_CONTRACT_ADDRESS: string;
@@ -47,7 +47,7 @@ export class PolicyLedgerClient {
   private publicClient: ReturnType<typeof getPublicClient>;
   private address: Address;
 
-  constructor(private config: LedgerConfig) {
+  constructor(config: LedgerConfig) {
     this.walletClientPromise = getAgentWalletClient(config);
     this.publicClient = getPublicClient(config);
     this.address = config.LEDGER_CONTRACT_ADDRESS as Address;

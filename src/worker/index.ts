@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import type { Env } from "./env";
-import { createX402PaymentMiddleware } from "./x402/seller";
-import { VENUES, findItem } from "./x402/venues-data";
+import type { Env } from "./env.ts";
+import { createX402PaymentMiddleware } from "./x402/seller.ts";
+import { VENUES, findItem } from "./x402/venues-data.ts";
 
-export { LedgerRoom } from "./durable-objects/ledger-room";
+export { LedgerRoom } from "./durable-objects/ledger-room.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 

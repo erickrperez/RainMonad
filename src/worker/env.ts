@@ -1,4 +1,4 @@
-import type { LedgerRoom } from "./durable-objects/ledger-room";
+import type { LedgerRoom } from "./durable-objects/ledger-room.ts";
 
 export interface Env {
   LEDGER_ROOM: DurableObjectNamespace<LedgerRoom>;
