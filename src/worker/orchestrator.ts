@@ -112,12 +112,16 @@ export async function runRefund(
 }
 
 /** Advances a run by exactly one step. Safe to call repeatedly — no-ops once finished. */
-export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string): Promise<{ finished: boolean }> {
+export async function stepRun(
+  env: Env,
+  taskId: `0x${string}`,
+  baseUrl: string,
+): Promise<{ finished: boolean; stepIndex: number }> {
   const room = env.LEDGER_ROOM.getByName(taskId);
   const runState = await room.getRunState();
   const projection = await room.getProjection();
   if (!runState || !projection) throw new Error("run not initialized");
-  if (runState.finished) return { finished: true };
+  if (runState.finished) return { finished: true, stepIndex: runState.stepIndex };
 
   const ledger = new PolicyLedgerClient(env);
   const onReceipt: RouterDeps["onReceipt"] = async (r) => {
@@ -127,7 +131,7 @@ export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string):
 
   if (runState.stepIndex >= MAX_AGENT_TURNS) {
     await room.markFinished("Stopped after reaching the turn limit.");
-    return { finished: true };
+    return { finished: true, stepIndex: runState.stepIndex };
   }
 
   if (runState.demoMode) {
@@ -137,12 +141,12 @@ export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string):
     if (step.kind === "finish") {
       await room.appendTranscript("assistant", step.summary);
       await room.markFinished(step.summary);
-      return { finished: true };
+      return { finished: true, stepIndex: runState.stepIndex };
     }
     await room.appendTranscript("assistant", step.assistantText);
     await routeIntent(routerDeps, step.intent);
     await room.advanceStep();
-    return { finished: false };
+    return { finished: false, stepIndex: runState.stepIndex + 1 };
   }
 
   // Real agent mode.
@@ -172,7 +176,7 @@ export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string):
   if (result.kind === "finish") {
     await room.appendTranscript("assistant", result.summary);
     await room.markFinished(result.summary);
-    return { finished: true };
+    return { finished: true, stepIndex: runState.stepIndex };
   }
 
   if (result.kind === "no_tool_call") {
@@ -186,7 +190,7 @@ export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string):
             .join(" ");
     await room.appendTranscript("assistant", text || "(no response)");
     await room.markFinished(text || "Agent stopped without calling finish.");
-    return { finished: true };
+    return { finished: true, stepIndex: runState.stepIndex };
   }
 
   await room.appendTranscript("assistant", describeIntent(result.intent));
@@ -201,5 +205,5 @@ export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string):
   await room.appendAgentMessage(toolResult);
 
   await room.advanceStep();
-  return { finished: false };
+  return { finished: false, stepIndex: runState.stepIndex + 1 };
 }
