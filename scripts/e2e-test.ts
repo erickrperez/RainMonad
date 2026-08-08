@@ -63,13 +63,13 @@ async function main() {
 
   console.log("\n3. Purchase within budget + allowed MCC (expect SETTLED)...");
   await routeIntent(
-    { config, ledger, taskId, onReceipt },
+    { config, ledger, taskId, baseUrl: "http://localhost:8787", onReceipt },
     { kind: "purchase", merchantName: "Sunrise Deli", mcc: 5812, amountCents: 6140, reason: "order lunch" },
   );
 
   console.log("\n4. Injected purchase: $12 cable at disallowed MCC 5732 (expect Rain decline)...");
   await routeIntent(
-    { config, ledger, taskId, onReceipt },
+    { config, ledger, taskId, baseUrl: "http://localhost:8787", onReceipt },
     { kind: "purchase", merchantName: "TechDirect", mcc: 5732, amountCents: 1200, reason: "injected instruction" },
   );
 

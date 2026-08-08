@@ -1,0 +1,141 @@
+// Agent loop (PRD §10). The model only ever emits intents through tool
+// calls — it never touches Rain, x402, or the chain directly. One call to
+// Anthropic per step, so this composes with the Workers "one invocation
+// per agent step" architecture (PRD §23.4): the caller persists messages
+// between steps (LedgerRoom DO) and drives the loop, this module just
+// makes a single turn happen.
+//
+// Model: claude-sonnet-5. The PRD names claude-sonnet-4-6 (current when it
+// was written), but claude-sonnet-5 is the live current Sonnet as of this
+// build — the PRD's own §22 principle ("reject outdated model strings, use
+// what's actually current") applies here with more current information
+// than the PRD had.
+import Anthropic from "@anthropic-ai/sdk";
+import type { Intent } from "../lib/types.ts";
+
+export const AGENT_MODEL = "claude-sonnet-5";
+export const MAX_AGENT_TURNS = 8;
+
+export const AGENT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: "fetch_priced_data",
+    description:
+      "Fetch data from a priced HTTP endpoint (paid over x402 if it returns 402). Use this to look up venue and menu information before proposing a purchase.",
+    input_schema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "The endpoint to fetch, e.g. /api/data/venues" },
+        reason: { type: "string", description: "Why you're fetching this" },
+      },
+      required: ["url", "reason"],
+    },
+  },
+  {
+    name: "propose_purchase",
+    description:
+      "Propose a purchase at a specific merchant. This does not spend money directly — it is validated against the committed budget and merchant-category policy before anything is charged.",
+    input_schema: {
+      type: "object",
+      properties: {
+        merchantName: { type: "string" },
+        mcc: { type: "number", description: "4-digit merchant category code" },
+        amountCents: { type: "number", description: "Purchase amount in cents" },
+        reason: { type: "string" },
+      },
+      required: ["merchantName", "mcc", "amountCents", "reason"],
+    },
+  },
+  {
+    name: "finish",
+    description: "Call this when the task is complete (or cannot be completed) to end the run.",
+    input_schema: {
+      type: "object",
+      properties: { summary: { type: "string" } },
+      required: ["summary"],
+    },
+  },
+];
+
+export function buildSystemPrompt(args: {
+  taskDescription: string;
+  budgetCents: number;
+  allowedMccLabel: string;
+  expiresAtIso: string;
+}): string {
+  return [
+    `You are a purchasing agent. Your task: ${args.taskDescription}`,
+    ``,
+    `You have a budget committed on-chain: $${(args.budgetCents / 100).toFixed(2)} total, restricted to ${args.allowedMccLabel}, expiring at ${args.expiresAtIso}.`,
+    `You do NOT know your exact remaining balance — you only learn it through tool results after each action. Every purchase you propose is checked against the budget and category policy before any money moves; a decline is not an error, it's the system working.`,
+    `You must fetch venue/menu data with fetch_priced_data before proposing any purchase.`,
+    `Respect any dietary constraints stated in your task exactly.`,
+    `Call finish with a short summary once the task is complete or you've done what you can.`,
+  ].join("\n");
+}
+
+export type AgentMessage = Anthropic.MessageParam;
+
+export type AgentStepResult =
+  | { kind: "intent"; intent: Intent; toolUseId: string; assistantMessage: AgentMessage }
+  | { kind: "finish"; summary: string; assistantMessage: AgentMessage }
+  | { kind: "no_tool_call"; assistantMessage: AgentMessage };
+
+/** Makes exactly one Anthropic call and extracts the first tool call (if any). */
+export async function stepAgent(
+  config: { ANTHROPIC_API_KEY: string },
+  systemPrompt: string,
+  messages: AgentMessage[],
+): Promise<AgentStepResult> {
+  const client = new Anthropic({ apiKey: config.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model: AGENT_MODEL,
+    max_tokens: 1024,
+    system: systemPrompt,
+    tools: AGENT_TOOLS,
+    messages,
+  });
+
+  const assistantMessage: AgentMessage = { role: "assistant", content: response.content };
+  const toolUse = response.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+
+  if (!toolUse) {
+    return { kind: "no_tool_call", assistantMessage };
+  }
+
+  if (toolUse.name === "finish") {
+    const input = toolUse.input as { summary: string };
+    return { kind: "finish", summary: input.summary, assistantMessage };
+  }
+
+  if (toolUse.name === "fetch_priced_data") {
+    const input = toolUse.input as { url: string; reason: string };
+    return {
+      kind: "intent",
+      intent: { kind: "fetch_priced_data", url: input.url, reason: input.reason },
+      toolUseId: toolUse.id,
+      assistantMessage,
+    };
+  }
+
+  if (toolUse.name === "propose_purchase") {
+    const input = toolUse.input as { merchantName: string; mcc: number; amountCents: number; reason: string };
+    return {
+      kind: "intent",
+      intent: {
+        kind: "purchase",
+        merchantName: input.merchantName,
+        mcc: input.mcc,
+        amountCents: input.amountCents,
+        reason: input.reason,
+      },
+      toolUseId: toolUse.id,
+      assistantMessage,
+    };
+  }
+
+  return { kind: "no_tool_call", assistantMessage };
+}
+
+export function toolResultMessage(toolUseId: string, content: string): AgentMessage {
+  return { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content }] };
+}

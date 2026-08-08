@@ -23,7 +23,25 @@ export interface Receipt {
   spentToDate: number;
   detail: string;
   txHash?: string;
+  reservationId?: string;
   createdAt: number;
+}
+
+export interface TranscriptEntry {
+  seq: number;
+  role: "assistant" | "user";
+  text: string;
+  createdAt: number;
+}
+
+export interface RunState {
+  taskId: string;
+  taskDescription: string;
+  demoMode: boolean;
+  stepIndex: number;
+  finished: boolean;
+  summary?: string;
+  hasPendingInjection: boolean;
 }
 
 export interface Projection {
@@ -31,6 +49,8 @@ export interface Projection {
   receipts: Receipt[];
   spentByRail: { x402: number; card: number };
   remaining: number;
+  transcript: TranscriptEntry[];
+  runState: RunState | null;
 }
 
 export type Intent =

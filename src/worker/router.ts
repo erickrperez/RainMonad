@@ -26,12 +26,15 @@ export interface ReceiptInput {
   spentToDate: number;
   detail: string;
   txHash?: string;
+  reservationId?: string;
 }
 
 export interface RouterDeps {
   config: RouterConfig;
   ledger: PolicyLedgerClient;
   taskId: `0x${string}`;
+  /** Origin to resolve relative fetch_priced_data URLs against (the Worker's own deployment). */
+  baseUrl: string;
   /** Persists a receipt into the task's live projection (LedgerRoom DO). */
   onReceipt: (receipt: ReceiptInput) => Promise<void>;
 }
@@ -191,6 +194,7 @@ async function runCardLifecycle(
     spentToDate: Number(policy.spentCents) + intent.amountCents,
     detail: `rain:${auth.transactionId}`,
     txHash,
+    reservationId: reservationId.toString(),
   });
   // Step 6: the card is now canceled by Rain automatically — no reuse.
 }
@@ -203,7 +207,8 @@ async function handleFetchPricedData(
   // reserve()/finalize() are rail-agnostic (mcc 0 => X402 on finalize, see
   // PolicyLedger.sol) so both rails share one budget-gate and one receipt
   // path — the chain is consulted before money moves either way (PRD §6).
-  const probe = await fetch(intent.url, { method: "POST" });
+  const url = new URL(intent.url, deps.baseUrl).toString();
+  const probe = await fetch(url, { method: "POST" });
 
   if (probe.status !== 402) {
     // Free resource: still receipt it on-chain, at zero value, for an
@@ -212,7 +217,7 @@ async function handleFetchPricedData(
       taskId: deps.taskId,
       amountCents: 0n,
       mcc: 0,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
     });
     const { txHash } = await deps.ledger.finalize({
       taskId: deps.taskId,
@@ -225,7 +230,7 @@ async function handleFetchPricedData(
       rail: "X402",
       outcome: "SETTLED",
       amountCents: 0,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
       mcc: 0,
       spentToDate: Number(policy.spentCents),
       detail: "free",
@@ -244,7 +249,7 @@ async function handleFetchPricedData(
       taskId: deps.taskId,
       amountCents: BigInt(priceCents),
       mcc: 0,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
     });
     reservationId = reserved.reservationId;
   } catch {
@@ -252,7 +257,7 @@ async function handleFetchPricedData(
       rail: "X402",
       outcome: "DECLINED",
       amountCents: priceCents,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
       mcc: 0,
       spentToDate: Number(policy.spentCents),
       detail: "budget_exceeded",
@@ -262,7 +267,7 @@ async function handleFetchPricedData(
 
   try {
     const fetchWithPayment = await getX402FetchClient(deps.config);
-    const paid = await fetchWithPayment(intent.url, { method: "POST" });
+    const paid = await fetchWithPayment(url, { method: "POST" });
     const responseHeader = paid.headers.get("payment-response");
     const settlement = responseHeader ? decodePaymentResponseHeader(responseHeader) : undefined;
 
@@ -277,7 +282,7 @@ async function handleFetchPricedData(
       rail: "X402",
       outcome: "SETTLED",
       amountCents: priceCents,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
       mcc: 0,
       spentToDate: Number(policy.spentCents) + priceCents,
       detail: settlement?.transaction ?? "x402:settled",
@@ -296,7 +301,7 @@ async function handleFetchPricedData(
       rail: "X402",
       outcome: "DECLINED",
       amountCents: priceCents,
-      payeeLabel: new URL(intent.url).host,
+      payeeLabel: new URL(url).host,
       mcc: 0,
       spentToDate: Number(policy.spentCents),
       detail: err instanceof Error ? err.message : "x402_payment_failed",
@@ -309,6 +314,9 @@ function decodePriceCents(paymentRequiredHeader: string): number {
   const decoded = JSON.parse(atob(paymentRequiredHeader)) as {
     accepts?: { amount?: string }[];
   };
-  const amount = decoded.accepts?.[0]?.amount;
-  return amount ? Number(amount) : 0;
+  const atomicUnits = decoded.accepts?.[0]?.amount;
+  if (!atomicUnits) return 0;
+  // x402 amounts are USDC atomic units (6 decimals); budget/policy amounts
+  // are USD cents (2 decimals) — divide by 10^4 to convert scale.
+  return Math.round(Number(atomicUnits) / 10_000);
 }

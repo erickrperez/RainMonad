@@ -13,8 +13,8 @@ export interface Env {
   RAIN_LIVE_MINT: string;
   DEMO_MODE: string;
   ROUTER_LOCAL_PREBLOCK: string;
-  LEDGER_CONTRACT_ADDRESS?: string;
-  LEDGER_DEPLOY_BLOCK?: string;
+  LEDGER_CONTRACT_ADDRESS: string;
+  LEDGER_DEPLOY_BLOCK: string;
 
   // Secrets (`wrangler secret put`, or .dev.vars locally)
   RAIN_API_KEY: string;

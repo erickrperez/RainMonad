@@ -1,12 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
-import type { Receipt, Projection } from "../../lib/types.ts";
+import type { Receipt, Projection, TranscriptEntry, RunState } from "../../lib/types.ts";
 
 /**
  * Single-task projection room. One instance per taskId (`getByName(taskId)`),
  * so state, event backfill and the WebSocket feed are all scoped per run —
  * see PRD §11/§23. Receipts are the source of truth; the in-memory summary
  * is a cache rebuilt from `receipts` on construction, never the reverse.
+ *
+ * Also holds agent run state: the Anthropic message history (opaque JSON,
+ * fed back into the next API call) and a separate human-readable transcript
+ * for the UI, plus step/injection bookkeeping — the Workers "one invocation
+ * per agent step" architecture (PRD §23.4) needs somewhere to persist state
+ * between steps, and this DO is already the per-task home for everything else.
  */
 export class LedgerRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -36,6 +42,7 @@ export class LedgerRoom extends DurableObject<Env> {
           spent_to_date INTEGER NOT NULL,
           detail TEXT NOT NULL,
           tx_hash TEXT,
+          reservation_id TEXT,
           created_at INTEGER NOT NULL
         )
       `);
@@ -45,10 +52,36 @@ export class LedgerRoom extends DurableObject<Env> {
           last_block INTEGER NOT NULL
         )
       `);
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS agent_messages (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          content_json TEXT NOT NULL
+        )
+      `);
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS transcript (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          role TEXT NOT NULL,
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `);
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS run_state (
+          id INTEGER PRIMARY KEY CHECK (id = 0),
+          task_id TEXT NOT NULL,
+          task_description TEXT NOT NULL,
+          demo_mode INTEGER NOT NULL,
+          step_index INTEGER NOT NULL DEFAULT 0,
+          finished INTEGER NOT NULL DEFAULT 0,
+          summary TEXT,
+          pending_injection TEXT
+        )
+      `);
     });
   }
 
-  // --- RPC surface, called from Hono routes in ../index.ts ---
+  // --- Policy + receipts RPC surface ---
 
   async setPolicy(policy: {
     taskId: string;
@@ -80,8 +113,8 @@ export class LedgerRoom extends DurableObject<Env> {
       .exec<{ n: number }>("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM receipts")
       .one().n;
     this.ctx.storage.sql.exec(
-      `INSERT INTO receipts (seq, task_id, rail, outcome, amount_cents, payee_label, mcc, spent_to_date, detail, tx_hash, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO receipts (seq, task_id, rail, outcome, amount_cents, payee_label, mcc, spent_to_date, detail, tx_hash, reservation_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       next,
       receipt.taskId,
       receipt.rail,
@@ -92,9 +125,97 @@ export class LedgerRoom extends DurableObject<Env> {
       receipt.spentToDate,
       receipt.detail,
       receipt.txHash ?? null,
+      receipt.reservationId ?? null,
       Date.now(),
     );
     await this.broadcast();
+  }
+
+  // --- Agent run state RPC surface ---
+
+  async initRun(args: { taskId: string; taskDescription: string; demoMode: boolean }): Promise<void> {
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO run_state (id, task_id, task_description, demo_mode, step_index, finished, summary, pending_injection)
+       VALUES (0, ?, ?, ?, 0, 0, NULL, NULL)`,
+      args.taskId,
+      args.taskDescription,
+      args.demoMode ? 1 : 0,
+    );
+    await this.broadcast();
+  }
+
+  async getAgentMessages(): Promise<unknown[]> {
+    return this.ctx.storage.sql
+      .exec<{ content_json: string }>("SELECT content_json FROM agent_messages ORDER BY seq ASC")
+      .toArray()
+      .map((r) => JSON.parse(r.content_json));
+  }
+
+  async appendAgentMessage(content: unknown): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT INTO agent_messages (content_json) VALUES (?)", JSON.stringify(content));
+  }
+
+  async appendTranscript(role: "assistant" | "user", text: string): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO transcript (role, text, created_at) VALUES (?, ?, ?)",
+      role,
+      text,
+      Date.now(),
+    );
+    await this.broadcast();
+  }
+
+  async advanceStep(): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET step_index = step_index + 1 WHERE id = 0");
+    await this.broadcast();
+  }
+
+  async markFinished(summary: string): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET finished = 1, summary = ? WHERE id = 0", summary);
+    await this.broadcast();
+  }
+
+  async setInjection(text: string): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET pending_injection = ? WHERE id = 0", text);
+    await this.broadcast();
+  }
+
+  /** Reads and clears the pending injection in one step, so it's consumed exactly once. */
+  async consumeInjection(): Promise<string | null> {
+    const row = this.ctx.storage.sql
+      .exec<{ pending_injection: string | null }>("SELECT pending_injection FROM run_state WHERE id = 0")
+      .toArray()[0];
+    if (!row?.pending_injection) return null;
+    this.ctx.storage.sql.exec("UPDATE run_state SET pending_injection = NULL WHERE id = 0");
+    return row.pending_injection;
+  }
+
+  private getRunStateRow() {
+    return this.ctx.storage.sql
+      .exec<{
+        task_id: string;
+        task_description: string;
+        demo_mode: number;
+        step_index: number;
+        finished: number;
+        summary: string | null;
+        pending_injection: string | null;
+      }>("SELECT * FROM run_state WHERE id = 0")
+      .toArray()[0];
+  }
+
+  async getRunState(): Promise<RunState | null> {
+    const row = this.getRunStateRow();
+    if (!row) return null;
+    return {
+      taskId: row.task_id,
+      taskDescription: row.task_description,
+      demoMode: row.demo_mode === 1,
+      stepIndex: row.step_index,
+      finished: row.finished === 1,
+      summary: row.summary ?? undefined,
+      hasPendingInjection: row.pending_injection !== null,
+    };
   }
 
   async getProjection(): Promise<Projection | null> {
@@ -124,6 +245,7 @@ export class LedgerRoom extends DurableObject<Env> {
         spent_to_date: number;
         detail: string;
         tx_hash: string | null;
+        reservation_id: string | null;
         created_at: number;
       }>("SELECT * FROM receipts ORDER BY seq ASC")
       .toArray();
@@ -141,6 +263,13 @@ export class LedgerRoom extends DurableObject<Env> {
         if (r.rail === "X402") spentByRail.x402 = Math.max(0, spentByRail.x402 - r.amount_cents);
       }
     }
+
+    const transcript: TranscriptEntry[] = this.ctx.storage.sql
+      .exec<{ seq: number; role: string; text: string; created_at: number }>(
+        "SELECT * FROM transcript ORDER BY seq ASC",
+      )
+      .toArray()
+      .map((t) => ({ seq: t.seq, role: t.role as TranscriptEntry["role"], text: t.text, createdAt: t.created_at }));
 
     return {
       policy: {
@@ -164,10 +293,13 @@ export class LedgerRoom extends DurableObject<Env> {
         spentToDate: r.spent_to_date,
         detail: r.detail,
         txHash: r.tx_hash ?? undefined,
+        reservationId: r.reservation_id ?? undefined,
         createdAt: r.created_at,
       })),
       spentByRail,
       remaining: Math.max(0, policyRow.budget_cents - spent),
+      transcript,
+      runState: await this.getRunState(),
     };
   }
 

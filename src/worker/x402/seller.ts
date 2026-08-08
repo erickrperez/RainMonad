@@ -19,8 +19,15 @@ export interface SellerConfig {
   PRIVY_SELLER_WALLET_ADDRESS: string;
 }
 
-const VENUES_PRICE_ATOMIC_UNITS = "10000"; // $0.01 in 6-decimal USDC
-const DIETARY_PRICE_ATOMIC_UNITS = "5000"; // $0.005 in 6-decimal USDC
+const VENUES_PRICE_ATOMIC_UNITS = "20000"; // $0.02 in 6-decimal USDC
+const DIETARY_PRICE_ATOMIC_UNITS = "10000"; // $0.01 in 6-decimal USDC
+
+// The exact-EVM scheme needs the token's EIP-712 domain to build the
+// ERC-3009 transferWithAuthorization signature. x402's built-in registry
+// only knows well-known deployments (Base, Base Sepolia, ...), so for
+// Monad testnet's USDC this must be supplied explicitly — confirmed live
+// via `name()`/`version()` on 0x534b2f3A21130d7a60830c2Df862319e593943A3.
+const USDC_EIP712_EXTRA = { name: "USDC", version: "2" };
 
 export function createX402PaymentMiddleware(config: SellerConfig): MiddlewareHandler {
   const network = `eip155:${config.MONAD_CHAIN_ID}` as const;
@@ -34,6 +41,7 @@ export function createX402PaymentMiddleware(config: SellerConfig): MiddlewareHan
         network,
         payTo: config.PRIVY_SELLER_WALLET_ADDRESS,
         price: { asset: config.USDC_ADDRESS, amount: VENUES_PRICE_ATOMIC_UNITS },
+        extra: USDC_EIP712_EXTRA,
       },
       description: "Venue and menu candidates for the lunch task",
       mimeType: "application/json",
@@ -44,6 +52,7 @@ export function createX402PaymentMiddleware(config: SellerConfig): MiddlewareHan
         network,
         payTo: config.PRIVY_SELLER_WALLET_ADDRESS,
         price: { asset: config.USDC_ADDRESS, amount: DIETARY_PRICE_ATOMIC_UNITS },
+        extra: USDC_EIP712_EXTRA,
       },
       description: "Dietary tag lookup for a venue",
       mimeType: "application/json",
