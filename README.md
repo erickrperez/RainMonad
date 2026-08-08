@@ -55,6 +55,7 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 
 | Script | What it does |
 |---|---|
+| `preflight` | Run before any rehearsal or demo: checks all API keys, wallet resolution, contract reachability, and agent-wallet MON/USDC balances in one pass |
 | `verify-session` | Sanity-checks the Rain `sessionid` RSA/AES crypto against the live sandbox |
 | `rain-happy-path` | Exercises fund → mint → authorize → settle → refund → list against Rain |
 | `deploy-contract` | Deploys `PolicyLedger.sol` via the Privy agent wallet, prints the address/block |

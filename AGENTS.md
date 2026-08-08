@@ -37,4 +37,4 @@
 
 ## Scope
 
-This repository contains probe scripts (`probe*.mjs`) and documentation PDFs related to the Raingentic / Monad builder hackathon. Treat the workspace as a Node.js / JavaScript environment unless instructed otherwise.
+This repository is **Ledgerline**, a working dual-rail (x402 + Rain card) agent spend-control app built for the Raingentic Commerce Hackathon (Monad + Rain tracks), deployed at https://ledgerline.erickrperez.workers.dev. It started from probe scripts (`probe*.mjs`, gitignored — sandbox credentials) exploring the Rain API and Monad testnet; those findings are now written up in `RAIN_API_GUIDE.md`. The actual app is a Cloudflare Workers + Hono + Vite/React + Durable Objects TypeScript project — see `README.md` for architecture, setup, and the full script list. Treat the workspace as a Cloudflare Workers / TypeScript environment, not a plain Node.js one: code under `src/worker/` runs in `workerd`, not Node, and only `scripts/` (run via `node --env-file=.env`) is plain Node.
