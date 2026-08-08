@@ -127,7 +127,8 @@ export async function stepRun(
   const onReceipt: RouterDeps["onReceipt"] = async (r) => {
     await room.addReceipt({ taskId, ...r });
   };
-  const routerDeps: RouterDeps = { config: env, ledger, taskId, baseUrl, onReceipt };
+  const fetcher = env.SELF.fetch.bind(env.SELF) as typeof fetch;
+  const routerDeps: RouterDeps = { config: env, ledger, taskId, baseUrl, fetcher, onReceipt };
 
   if (runState.stepIndex >= MAX_AGENT_TURNS) {
     await room.markFinished("Stopped after reaching the turn limit.");

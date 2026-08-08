@@ -35,6 +35,14 @@ export interface RouterDeps {
   taskId: `0x${string}`;
   /** Origin to resolve relative fetch_priced_data URLs against (the Worker's own deployment). */
   baseUrl: string;
+  /**
+   * Fetch implementation for reaching the seller routes. On Workers this
+   * MUST be a service-binding fetch (env.SELF.fetch), not global fetch —
+   * a same-zone fetch() to our own workers.dev URL doesn't loop back
+   * through the Worker's handler. Defaults to global fetch for Node
+   * scripts/tests, which have no such same-zone quirk.
+   */
+  fetcher?: typeof fetch;
   /** Persists a receipt into the task's live projection (LedgerRoom DO). */
   onReceipt: (receipt: ReceiptInput) => Promise<void>;
 }
@@ -207,8 +215,9 @@ async function handleFetchPricedData(
   // reserve()/finalize() are rail-agnostic (mcc 0 => X402 on finalize, see
   // PolicyLedger.sol) so both rails share one budget-gate and one receipt
   // path — the chain is consulted before money moves either way (PRD §6).
+  const fetcher = deps.fetcher ?? fetch;
   const url = new URL(intent.url, deps.baseUrl).toString();
-  const probe = await fetch(url, { method: "POST" });
+  const probe = await fetcher(url, { method: "POST" });
 
   if (probe.status !== 402) {
     // Free resource: still receipt it on-chain, at zero value, for an
@@ -266,7 +275,7 @@ async function handleFetchPricedData(
   }
 
   try {
-    const fetchWithPayment = await getX402FetchClient(deps.config);
+    const fetchWithPayment = await getX402FetchClient(deps.config, fetcher);
     const paid = await fetchWithPayment(url, { method: "POST" });
     const responseHeader = paid.headers.get("payment-response");
     const settlement = responseHeader ? decodePaymentResponseHeader(responseHeader) : undefined;

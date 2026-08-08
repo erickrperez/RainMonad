@@ -11,6 +11,7 @@
   "durable_objects": {
     "bindings": [{ "name": "LEDGER_ROOM", "class_name": "LedgerRoom" }]
   },
+  "services": [{ "binding": "SELF", "service": "ledgerline" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LedgerRoom"] }],
   "observability": {
     "enabled": true

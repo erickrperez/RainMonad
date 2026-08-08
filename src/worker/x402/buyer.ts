@@ -24,6 +24,7 @@ const rejectAbovePerRequestCeiling: PaymentPolicy = (_version, requirements) =>
 
 export async function getX402FetchClient(
   config: BuyerConfig,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>> {
   const account = await getAgentAccount(config);
   const client = new x402Client();
@@ -32,5 +33,5 @@ export async function getX402FetchClient(
     schemeOptions: { [Number(config.MONAD_CHAIN_ID)]: { rpcUrl: config.MONAD_RPC_URL } },
     policies: [rejectAbovePerRequestCeiling],
   });
-  return wrapFetchWithPayment(fetch, client);
+  return wrapFetchWithPayment(fetchImpl, client);
 }

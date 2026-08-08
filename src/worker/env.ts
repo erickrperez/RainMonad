@@ -2,6 +2,12 @@ import type { LedgerRoom } from "./durable-objects/ledger-room.ts";
 
 export interface Env {
   LEDGER_ROOM: DurableObjectNamespace<LedgerRoom>;
+  // Service binding to this same Worker — required for the router's
+  // fetch_priced_data calls to its own x402 seller routes. A same-zone
+  // fetch() to a workers.dev URL does NOT loop back through the Worker's
+  // own handler (it routes toward a nonexistent "origin" instead), so a
+  // plain `fetch(selfUrl)` silently returns the wrong response.
+  SELF: Fetcher;
 
   // Non-secret vars (wrangler.jsonc `vars`)
   MONAD_RPC_URL: string;
