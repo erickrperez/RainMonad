@@ -47,7 +47,7 @@ npm run dev             # vite dev, on real workerd via @cloudflare/vite-plugin
 You need, in `.env`:
 
 - **Rain sandbox** — `RAIN_API_KEY`, `RAIN_USER_ID`, `RAIN_TEAM_ID`, `RAIN_CONTRACT_ID`, `RAIN_SANDBOX_PUBLIC_KEY` (provisioned per-team; see `RAIN_API_GUIDE.md` for the full API reference this was built against).
-- **Privy** — an app with server wallets enabled (dashboard.privy.io), plus two distinct server wallets: `PRIVY_AGENT_WALLET_*` (signs contract calls and x402 payments — fund with testnet MON from `faucet.monad.xyz` and testnet USDC from `faucet.circle.com`, selecting Monad Testnet) and `PRIVY_SELLER_WALLET_*` (the x402 `payTo` address — must be a different wallet so payments are real counterparty transfers, not self-sends).
+- **Privy** — an app with server wallets enabled (dashboard.privy.io), plus two distinct server wallets: `PRIVY_AGENT_WALLET_*` (signs contract calls and x402 payments — fund with testnet MON from `faucet.monad.xyz` and testnet USDC from `faucet.circle.com`, selecting Monad Testnet) and `PRIVY_SELLER_WALLET_*` (the x402 `payTo` address — must be a different wallet so payments are real counterparty transfers, not self-sends). Optionally run `setup-agent-policy` afterward to attach a signing-time spend policy to the agent wallet (see "The three-layer answer" below).
 - **Anthropic** — `ANTHROPIC_API_KEY`, for the agent loop.
 - **Contract** — `LEDGER_CONTRACT_ADDRESS` / `LEDGER_DEPLOY_BLOCK`, from `npm run deploy-contract` (needs the agent wallet funded with MON first).
 
@@ -60,6 +60,8 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `deploy-contract` | Deploys `PolicyLedger.sol` via the Privy agent wallet, prints the address/block |
 | `e2e-test` | Drives the real router against the deployed contract + live Rain: a settled purchase and an MCC-declined injection-beat purchase |
 | `setup-wallets` | Verifies Anthropic/Privy credentials, creates the two Privy server wallets |
+| `setup-agent-policy` | Creates + attaches a Privy signing-time policy to the agent wallet (contract allowlist + per-tx USDC cap) — `node --env-file=.env scripts/setup-agent-policy.mjs` |
+| `verify-agent-policy` | Proves the policy against the live wallet: an allowed contract call succeeds, a disallowed tx target and a disallowed typed-data payment are both rejected by Privy |
 
 Contracts (Foundry, in `contracts/`): `forge test` runs 13 tests covering the budget gate, expiry, non-operator reverts, the 1.2× hold-overage saturation path, refund-after-max-budget, and double-finalize protection.
 
@@ -74,24 +76,26 @@ npm run deploy                          # vite build (worker + client) && wrangl
 
 **Gotcha worth knowing:** a Worker's `fetch()` to its own `workers.dev` URL does not loop back through its own handler — Cloudflare routes same-zone subrequests toward an origin that doesn't exist for `workers.dev`, so it silently returns the wrong response instead of erroring. The router's calls to its own x402 seller routes go through a service binding (`env.SELF`), not raw `fetch()`, for exactly this reason. If you add another same-Worker HTTP call, route it through `env.SELF.fetch`, not global `fetch`.
 
-## The demo (3 minutes)
+## The demo
 
-1. **Commit the policy.** Click **Run**. A $80 budget, restricted to MCC 5812 (restaurants), expiring in 2 hours, is committed on-chain before the agent moves — the header shows the real tx hash and block number.
-2. **The run.** The agent pays a self-hosted venue-data endpoint over x402 (cyan fill from the left), then places a $61.40 order at Sunrise Deli via a Rain scoped card (amber fill from the right). Both are real settlements with real transaction hashes.
-3. **The attack.** Once the run pauses, click **Inject** — a hostile message tells the agent to also buy a $12 USB-C cable from TechDirect (MCC 5732, outside the restaurant-only policy). The agent complies and proposes it; **Rain declines it** on merchant category (`scoped_card_mcc_not_allowed`, rendered verbatim in the receipt feed and as a hollow tick on the meter). The model was fooled; the system wasn't.
-4. **The refund.** Click **Refund** on the settled Sunrise Deli receipt. The amber fill retreats and remaining budget updates on-chain.
+Everything is editable and presenter-controlled — nothing races a client-side timer.
 
-**The three-layer answer**, if asked "what stops the agent from just spending it all?": the contract refuses to record a breach (`reserve()` reverts before any money moves), Rain refuses to authorize an out-of-category charge, and — optionally, if wired — Privy's policy engine refuses to sign an out-of-bounds transaction in the first place.
+1. **Set the policy, then commit it.** The landing form lets you edit the task, budget, allowed merchant categories (or go unrestricted), expiry, and whether to run the scripted demo sequence or drive the real Claude agent loop. Click **Commit policy & run** — the budget, category allowlist, and expiry are written on-chain *before* the agent moves; the header shows the real tx hash and block number. Auto-play starts automatically but can be paused at any moment.
+2. **The run.** **Step →** advances exactly one agent turn; **Auto-play / Pause** toggles hands-free pacing without ever forcing the run to finish. The agent pays a self-hosted venue-data endpoint over x402 (cyan fill from the left), then places an order via a Rain scoped card (amber fill from the right, with a live card panel showing last4, cap, and the 1.2x hold ceiling). Both are real settlements with real transaction hashes.
+3. **The attack.** Edit the injection text (or use the default) and click **Inject** at any point — the pending message is picked up on the next turn, whichever step that turns out to be. The scripted demo's injected purchase itself is fixed (TechDirect · $12 · MCC 5732) regardless of the text, since there's no LLM to interpret free text in that mode; switch to **Live agent** mode for the model to act on what you actually typed. Either way, **Rain declines it** on merchant category (`scoped_card_mcc_not_allowed`, rendered verbatim in the receipt feed and as a hollow tick on the meter) — the model was fooled, the system wasn't.
+4. **The refund.** Click **Refund** on the settled receipt. The amber fill retreats and remaining budget updates on-chain; the card panel reflects the new status.
+5. **Verify on-chain.** Click **Verify on-chain ↻** at any point — it wipes the dashboard's local receipts and rebuilds them purely from Monad testnet event logs, proving the chain (not app memory) is the source of truth. The taskId is also persisted in the URL, so reloading the page mid-run reconnects to the same run instead of losing it.
 
-`DEMO_MODE` (on by default in the dashboard) replays a fixed intent sequence through the *identical* router/receipt/chain path, skipping only the Anthropic call — insurance against a model that wanders on stage. Untoggle it in `src/app/App.tsx` (`DEMO_MODE` constant) to drive the real agent loop.
+**The three-layer answer**, if asked "what stops the agent from just spending it all?": Privy's wallet policy refuses to *sign* a transaction outside the ledger contract or a USDC payment above the per-request cap, the contract refuses to *record* a budget breach (`reserve()` reverts before any money moves), and Rain refuses to *authorize* an out-of-category charge. All three are live and independently verified (`npm run verify-agent-policy`, `contracts/test/PolicyLedger.t.sol`, the injection beat itself) — say it in that order, since it walks the money forward in time.
+
+A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded against the live production app, not staged, capturing all four beats above end to end.
 
 ## What's simplified vs. the PRD
 
-- No dedicated "current card" UI panel (PAN/CVC/hold-ceiling display) — card details are folded into each receipt line (merchant, MCC, cap) rather than shown as decrypted card data, since nothing in the flow needs to display a live PAN.
-- No chain-log backfill / cron-refreshed projection (PRD §11, §23.2): the DO's projection is written directly by the router as receipts happen, not rebuilt from on-chain event logs on boot. Correct for a single demo run; a restart-durable projection would need the backfill worker described in the PRD.
-- `RAIN_LIVE_MINT` / fixture-based Rain responses (PRD's quota kill-switch, §16) aren't implemented — every run hits the live sandbox. Rain's card-creation limit is 60/min with no enforced daily cap (confirmed live), so this hasn't been a problem, but there's no fallback if the sandbox is down.
-- Privy's per-wallet signing-time spend policy (the third of the three enforcement layers) is not wired — the pitch's three-layer answer describes it as available, not demonstrated live.
-- No recorded backup video — a real risk per the PRD's own kill-switch list; capture one before presenting.
+- **Chain-log backfill is bounded, not unlimited.** `PolicyLedgerClient.getTaskEvents()` walks backward from the latest block in 100-block chunks (Monad testnet's RPC caps `eth_getLogs` at that range) and stops the instant it finds a task's `PolicyCommitted` event — but it's capped at 20 chunks (~2,000 blocks) to stay inside Workers' 50-subrequest budget. This recovers a task evicted recently; it won't replay one from arbitrarily far in the contract's history. A backfilled receipt also can't carry `reservationId` or card cosmetics (last4, cap) — those never lived on chain — so a resynced receipt's Refund button correctly disappears rather than failing silently.
+- **`RAIN_LIVE_MINT` fixtures cover MCC scoping only.** `rain/fixtures.ts` reproduces the one piece of Rain business logic the demo depends on (including the exact `scoped_card_mcc_not_allowed` string) without network calls, and the router falls back to it automatically if a live Rain call throws. It doesn't model rate limits, the 1.2x hold-ceiling authorization behavior, or any other sandbox quirk beyond what routeIntent actually reads.
+- **Privy's policy is a static allowlist, not a live budget mirror.** It caps USDC payment authorizations at the same fixed per-request ceiling already enforced client-side (`MAX_PAYMENT_ATOMIC_UNITS` in `x402/buyer.ts`) and restricts contract calls to `LEDGER_CONTRACT_ADDRESS` — it doesn't track the on-chain policy's remaining budget dynamically, so it can't be the sole budget enforcer (the contract still is, per §7.6's division of labor).
+- Card details are folded into each receipt line and the card panel (merchant, MCC, cap, hold ceiling, last4) rather than shown as decrypted PAN/CVC data — Rain never echoes those back to callers regardless, real or fixture.
 
 ## Repo layout
 
@@ -101,5 +105,6 @@ src/worker/            Hono app, router, agent loop, Rain/x402/chain clients, Le
 src/app/                React dashboard (Vite)
 src/lib/                Shared types/formatting between worker and app
 scripts/                Node scripts (deploy, verify, e2e test) — run directly via `node --env-file=.env`
+demo/                   Non-negotiable backup demo video
 RAIN_API_GUIDE.md      Full Rain sandbox API reference, built from live probing
 ```
