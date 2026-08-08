@@ -10,9 +10,9 @@
 // preflight), which must not transitively pull in Workers-only types
 // (DurableObjectState, etc.) from ../env.
 import { PrivyClient } from "@privy-io/node";
-import { createViemAccount } from "@privy-io/node/viem";
+import { createViemAccount, type PrivyViemAccount } from "@privy-io/node/viem";
 import { createWalletClient, createPublicClient, http, defineChain } from "viem";
-import type { Chain, Account, WalletClient, PublicClient, Transport } from "viem";
+import type { Chain, WalletClient, PublicClient, Transport } from "viem";
 
 export interface ChainConfig {
   MONAD_RPC_URL: string;
@@ -45,7 +45,7 @@ export function getPrivyClient(config: PrivyAppConfig): PrivyClient {
   return new PrivyClient({ appId: config.PRIVY_APP_ID, appSecret: config.PRIVY_APP_SECRET });
 }
 
-export async function getAgentAccount(config: PrivyAppConfig & AgentWalletConfig): Promise<Account> {
+export async function getAgentAccount(config: PrivyAppConfig & AgentWalletConfig): Promise<PrivyViemAccount> {
   const privy = getPrivyClient(config);
   return createViemAccount(privy, {
     walletId: config.PRIVY_AGENT_WALLET_ID,
@@ -55,7 +55,7 @@ export async function getAgentAccount(config: PrivyAppConfig & AgentWalletConfig
 
 export async function getAgentWalletClient(
   config: ChainConfig & PrivyAppConfig & AgentWalletConfig,
-): Promise<WalletClient<Transport, Chain, Account>> {
+): Promise<WalletClient<Transport, Chain, PrivyViemAccount>> {
   const account = await getAgentAccount(config);
   return createWalletClient({ account, chain: monadTestnet(config), transport: http(config.MONAD_RPC_URL) });
 }
