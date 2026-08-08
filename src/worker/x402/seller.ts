@@ -21,6 +21,7 @@ export interface SellerConfig {
 
 const VENUES_PRICE_ATOMIC_UNITS = "20000"; // $0.02 in 6-decimal USDC
 const DIETARY_PRICE_ATOMIC_UNITS = "10000"; // $0.01 in 6-decimal USDC
+const RIDES_PRICE_ATOMIC_UNITS = "20000"; // $0.02 in 6-decimal USDC
 
 // The exact-EVM scheme needs the token's EIP-712 domain to build the
 // ERC-3009 transferWithAuthorization signature. x402's built-in registry
@@ -55,6 +56,17 @@ export function createX402PaymentMiddleware(config: SellerConfig): MiddlewareHan
         extra: USDC_EIP712_EXTRA,
       },
       description: "Dietary tag lookup for a venue",
+      mimeType: "application/json",
+    },
+    "POST /api/data/rides": {
+      accepts: {
+        scheme: "exact",
+        network,
+        payTo: config.PRIVY_SELLER_WALLET_ADDRESS,
+        price: { asset: config.USDC_ADDRESS, amount: RIDES_PRICE_ATOMIC_UNITS },
+        extra: USDC_EIP712_EXTRA,
+      },
+      description: "Ground transportation fare estimates to the airport",
       mimeType: "application/json",
     },
   };

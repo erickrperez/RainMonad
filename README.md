@@ -58,7 +58,7 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `verify-session` | Sanity-checks the Rain `sessionid` RSA/AES crypto against the live sandbox |
 | `rain-happy-path` | Exercises fund → mint → authorize → settle → refund → list against Rain |
 | `deploy-contract` | Deploys `PolicyLedger.sol` via the Privy agent wallet, prints the address/block |
-| `e2e-test` | Drives the real router against the deployed contract + live Rain: a settled purchase and an MCC-declined injection-beat purchase |
+| `e2e-test` | Drives the real router against the deployed contract, live Rain, and the deployed x402 seller routes — every accept/decline path in one run: settled purchase, MCC decline, budget-exceeded decline, policy-expired decline, and an x402 fetch of a second (non-lunch) data catalog |
 | `setup-wallets` | Verifies Anthropic/Privy credentials, creates the two Privy server wallets |
 | `setup-agent-policy` | Creates + attaches a Privy signing-time policy to the agent wallet (contract allowlist + per-tx USDC cap) — `node --env-file=.env scripts/setup-agent-policy.mjs` |
 | `verify-agent-policy` | Proves the policy against the live wallet: an allowed contract call succeeds, a disallowed tx target and a disallowed typed-data payment are both rejected by Privy |
@@ -89,6 +89,17 @@ Everything is editable and presenter-controlled — nothing races a client-side 
 **The three-layer answer**, if asked "what stops the agent from just spending it all?": Privy's wallet policy refuses to *sign* a transaction outside the ledger contract or a USDC payment above the per-request cap, the contract refuses to *record* a budget breach (`reserve()` reverts before any money moves), and Rain refuses to *authorize* an out-of-category charge. All three are live and independently verified (`npm run verify-agent-policy`, `contracts/test/PolicyLedger.t.sol`, the injection beat itself) — say it in that order, since it walks the money forward in time.
 
 A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded against the live production app, not staged, capturing all four beats above end to end.
+
+## What the agent can actually do
+
+`propose_purchase` never depended on the venues catalog — it mints a real Rain scoped card for whatever merchant, MCC, and amount the model proposes, gated by the on-chain policy regardless. The system prompt used to hide this by requiring a data lookup before any purchase, which meant every task outside the lunch scenario had no path to succeed. It doesn't anymore: type any purchasing task (taxi, gifts, supplies, anything) and the live agent will propose a reasonable purchase directly. `fetch_priced_data` remains scoped to two small, real catalogs it can actually pay for — `/api/data/venues` (restaurants/menus) and `/api/data/rides` (ground transportation fares to the airport) — used when a task is specifically about one of those.
+
+Every accept/decline path this implies has been verified live, both through the deterministic `e2e-test` script (settle, MCC-decline, budget-decline, expiry-decline, second-catalog x402 fetch) and against the real Claude loop in production:
+
+- An out-of-category live-agent purchase — Rain declines it (`scoped_card_mcc_not_allowed`), same as the scripted injection beat.
+- An injected, over-budget live-agent purchase — the chain declines it (`budget_exceeded`, `reserve()` reverts, nothing settles).
+- A policy that expires mid-run — every subsequent action declines with `policy_expired` before either rail is touched, and the agent explains why rather than retrying blindly.
+- Injected text actually drives the live model's next action (a specific merchant/amount from the injected message, not a fixed script) — verified with both an allowed and a declined outcome.
 
 ## What's simplified vs. the PRD
 

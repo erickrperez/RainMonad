@@ -4,6 +4,7 @@ import { keccak256, stringToBytes } from "viem";
 import type { Env } from "./env.ts";
 import { createX402PaymentMiddleware } from "./x402/seller.ts";
 import { VENUES, findItem } from "./x402/venues-data.ts";
+import { RIDES } from "./x402/rides-data.ts";
 import { startRun, stepRun, injectMessage, runRefund } from "./orchestrator.ts";
 
 export { LedgerRoom } from "./durable-objects/ledger-room.ts";
@@ -53,6 +54,8 @@ app.post("/api/data/dietary", async (c) => {
   if (!found) return c.json({ error: "item not found" }, 404);
   return c.json({ dietary: found.item.dietary });
 });
+
+app.post("/api/data/rides", (c) => c.json({ rides: RIDES }));
 
 // POST /api/run — commits the policy on-chain and starts a new run.
 app.post("/api/run", async (c) => {
