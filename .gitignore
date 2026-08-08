@@ -1,0 +1,27 @@
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+
+# AI context & memory (never commit)
+.ai_context/
+
+# Env
+.env
+.env.local
+.dev.vars
+
+# Probe scripts (contain sandbox credentials)
+probe*.mjs
+
+# Build artifacts
+dist/
+.wrangler/
+worker-configuration.d.ts
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/*/run-*.json
+contracts/lib/

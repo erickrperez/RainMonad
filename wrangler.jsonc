@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ledgerline",
+  "compatibility_date": "2026-08-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "./src/worker/index.ts",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "LEDGER_ROOM", "class_name": "LedgerRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LedgerRoom"] }],
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "MONAD_RPC_URL": "https://testnet-rpc.monad.xyz",
+    "MONAD_CHAIN_ID": "10143",
+    "EXPLORER_BASE": "https://monadvision.com",
+    "X402_FACILITATOR_URL": "https://x402-facilitator.molandak.org",
+    "USDC_ADDRESS": "0x534b2f3A21130d7a60830c2Df862319e593943A3",
+    "RAIN_BASE_URL": "https://api-dev.raincards.xyz/v1",
+    "RAIN_LIVE_MINT": "false",
+    "DEMO_MODE": "false",
+    "ROUTER_LOCAL_PREBLOCK": "false"
+  }
+}
