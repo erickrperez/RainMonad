@@ -9,10 +9,13 @@
     "deploy": "vite build && wrangler deploy",
     "preview": "vite build && vite preview",
     "cf-typegen": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "test": "vitest run",
-    "preflight": "node --env-file=.env scripts/preflight.mjs",
-    "verify-session": "node --env-file=.env scripts/verify-session.mjs"
+    "preflight": "node --env-file=.env scripts/preflight.ts",
+    "verify-session": "node --env-file=.env scripts/verify-session.ts",
+    "rain-happy-path": "node --env-file=.env scripts/rain-happy-path.ts",
+    "setup-wallets": "node --env-file=.env scripts/setup-wallets.mjs",
+    "deploy-contract": "node --env-file=.env scripts/deploy-contract.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",
@@ -29,6 +32,7 @@
     "@cloudflare/vite-plugin": "^1.51.1",
     "@cloudflare/vitest-pool-workers": "^0.20.3",
     "@cloudflare/workers-types": "^5.20260808.1",
+    "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.0.5",
