@@ -124,6 +124,8 @@ export async function runRefund(
   return { ok: true };
 }
 
+const MAX_CONSECUTIVE_FAILURES = 3;
+
 /** Advances a run by exactly one step. Safe to call repeatedly — no-ops once finished. */
 export async function stepRun(
   env: Env,
@@ -131,6 +133,48 @@ export async function stepRun(
   baseUrl: string,
 ): Promise<{ finished: boolean; stepIndex: number }> {
   const room = env.LEDGER_ROOM.getByName(taskId);
+
+  // Serializes concurrent /step calls for this task (double-click, two tabs
+  // on the same URL-persisted taskId, an impatient client retry) — without
+  // this, two overlapping steps can both read the same agent message
+  // history and both call Anthropic before either writes back, corrupting
+  // it. A skipped step here just means the caller's next poll picks up
+  // wherever the winner left off.
+  const acquired = await room.tryAcquireStep();
+  if (!acquired) {
+    const runState = await room.getRunState();
+    return { finished: runState?.finished ?? false, stepIndex: runState?.stepIndex ?? 0 };
+  }
+
+  try {
+    return await stepRunLocked(env, room, taskId, baseUrl);
+  } catch (err) {
+    // Anything that reaches here happened before any conversation-altering
+    // write in stepRunLocked (see the try/catch around routeIntent below) —
+    // so the history itself is still valid, but repeated identical failures
+    // (a persistently broken request, an Anthropic outage) must not retry
+    // forever, since the client's auto-play will otherwise call this
+    // endlessly. Cap it and end the run with a visible reason instead.
+    const failures = await room.recordStepFailure();
+    if (failures >= MAX_CONSECUTIVE_FAILURES) {
+      const message = err instanceof Error ? err.message : "unknown error";
+      await room.appendTranscript("assistant", `Agent stopped after repeated failures: ${message}`);
+      await room.markFinished(`Stopped after ${failures} consecutive failures: ${message}`);
+      const runState = await room.getRunState();
+      return { finished: true, stepIndex: runState?.stepIndex ?? 0 };
+    }
+    throw err;
+  } finally {
+    await room.releaseStep();
+  }
+}
+
+async function stepRunLocked(
+  env: Env,
+  room: ReturnType<Env["LEDGER_ROOM"]["getByName"]>,
+  taskId: `0x${string}`,
+  baseUrl: string,
+): Promise<{ finished: boolean; stepIndex: number }> {
   const runState = await room.getRunState();
   const projection = await room.getProjection();
   if (!runState || !projection) throw new Error("run not initialized");
@@ -161,6 +205,7 @@ export async function stepRun(
     await room.appendTranscript("assistant", step.assistantText);
     await routeIntent(routerDeps, step.intent);
     await room.advanceStep();
+    await room.resetStepFailures();
     // An injected turn consumes a step but must not consume the scripted
     // sequence's next slot — otherwise injecting early skips a real step.
     if (!wasInjected) await room.advanceScriptedStep();
@@ -188,16 +233,19 @@ export async function stepRun(
     await room.appendAgentMessage(injectedMessage);
   }
 
+  // stepAgent can throw (Anthropic outage, network) before anything is
+  // persisted — safe to let that propagate to stepRun's failure cap above.
   const result = await stepAgent(env, systemPrompt, messages);
-  await room.appendAgentMessage(result.assistantMessage);
 
   if (result.kind === "finish") {
+    await room.appendAgentMessage(result.assistantMessage);
     await room.appendTranscript("assistant", result.summary);
     await room.markFinished(result.summary);
     return { finished: true, stepIndex: runState.stepIndex };
   }
 
   if (result.kind === "no_tool_call") {
+    await room.appendAgentMessage(result.assistantMessage);
     const content = result.assistantMessage.content;
     const text =
       typeof content === "string"
@@ -211,17 +259,30 @@ export async function stepRun(
     return { finished: true, stepIndex: runState.stepIndex };
   }
 
+  // A tool_use message must NEVER be persisted without its matching
+  // tool_result immediately after it — Anthropic rejects that shape on the
+  // very next call, and since nothing here removes a bad message once
+  // written, that rejection repeats identically forever. Compute the result
+  // first (routeIntent can throw — a bad URL, a cancelled subrequest, a
+  // transient chain RPC failure) and always append both messages as one
+  // pair, so a mid-routing failure becomes a visible tool result the model
+  // can react to, never a permanently broken history.
   await room.appendTranscript("assistant", describeIntent(result.intent));
-  await routeIntent(routerDeps, result.intent);
+  let toolResultText: string;
+  try {
+    await routeIntent(routerDeps, result.intent);
+    const afterProjection = await room.getProjection();
+    const lastReceipt = afterProjection?.receipts.at(-1);
+    toolResultText = lastReceipt
+      ? `${lastReceipt.outcome}: ${lastReceipt.detail}. Remaining budget: $${(afterProjection!.remaining / 100).toFixed(2)}.`
+      : "No receipt recorded.";
+  } catch (err) {
+    toolResultText = `Error: ${err instanceof Error ? err.message : "request failed"}. Try a different approach or call finish.`;
+  }
 
-  const afterProjection = await room.getProjection();
-  const lastReceipt = afterProjection?.receipts.at(-1);
-  const toolResultText = lastReceipt
-    ? `${lastReceipt.outcome}: ${lastReceipt.detail}. Remaining budget: $${(afterProjection!.remaining / 100).toFixed(2)}.`
-    : "No receipt recorded.";
-  const toolResult = toolResultMessage(result.toolUseId, toolResultText);
-  await room.appendAgentMessage(toolResult);
-
+  await room.appendAgentMessage(result.assistantMessage);
+  await room.appendAgentMessage(toolResultMessage(result.toolUseId, toolResultText));
   await room.advanceStep();
+  await room.resetStepFailures();
   return { finished: false, stepIndex: runState.stepIndex + 1 };
 }

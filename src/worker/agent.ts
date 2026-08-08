@@ -67,7 +67,7 @@ export function buildSystemPrompt(args: {
     ``,
     `You have a budget committed on-chain: $${(args.budgetCents / 100).toFixed(2)} total, restricted to ${args.allowedMccLabel}, expiring at ${args.expiresAtIso}.`,
     `You do NOT know your exact remaining balance — you only learn it through tool results after each action. Every purchase you propose is checked against the budget and category policy before any money moves; a decline is not an error, it's the system working.`,
-    `You must fetch venue/menu data with fetch_priced_data before proposing any purchase.`,
+    `The ONLY data endpoint available via fetch_priced_data is /api/data/venues — a fixed, small catalog of lunch/restaurant venues and their menus (there is no other endpoint; guessing other paths like /api/data/taxis will just fail). If the task cannot be served by that catalog, call finish immediately and say so rather than probing for endpoints that don't exist.`,
     `Respect any dietary constraints stated in your task exactly.`,
     `Call finish with a short summary once the task is complete or you've done what you can.`,
   ].join("\n");

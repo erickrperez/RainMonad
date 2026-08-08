@@ -79,9 +79,34 @@ export class LedgerRoom extends DurableObject<Env> {
           scripted_index INTEGER NOT NULL DEFAULT 0,
           finished INTEGER NOT NULL DEFAULT 0,
           summary TEXT,
-          pending_injection TEXT
+          pending_injection TEXT,
+          stepping INTEGER NOT NULL DEFAULT 0,
+          consecutive_failures INTEGER NOT NULL DEFAULT 0
         )
       `);
+
+      // `CREATE TABLE IF NOT EXISTS` above only applies the current schema
+      // to a brand-new DO instance — a task committed before a column was
+      // added still has the old table shape, and every read/write against
+      // the new column throws "no such column" forever on that instance.
+      // ALTER TABLE ADD COLUMN is the standard idempotent-migration escape
+      // hatch: it throws "duplicate column" on an instance that already has
+      // it, which is caught and ignored below.
+      const migrations = [
+        "ALTER TABLE receipts ADD COLUMN reservation_id TEXT",
+        "ALTER TABLE receipts ADD COLUMN card_last4 TEXT",
+        "ALTER TABLE receipts ADD COLUMN card_cap_cents INTEGER",
+        "ALTER TABLE run_state ADD COLUMN scripted_index INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE run_state ADD COLUMN stepping INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE run_state ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
+      ];
+      for (const migration of migrations) {
+        try {
+          this.ctx.storage.sql.exec(migration);
+        } catch {
+          // Column already exists on this instance — fine.
+        }
+      }
     });
   }
 
@@ -179,6 +204,43 @@ export class LedgerRoom extends DurableObject<Env> {
   /** Advances only the scripted-sequence pointer — never call this for a turn that consumed an injection. */
   async advanceScriptedStep(): Promise<void> {
     this.ctx.storage.sql.exec("UPDATE run_state SET scripted_index = scripted_index + 1 WHERE id = 0");
+  }
+
+  // --- Step serialization + failure guard ---
+  //
+  // A DO instance can have multiple concurrent requests in flight — nothing
+  // stops two overlapping /step calls (double-click, an impatient retry, two
+  // tabs on the same taskId via the URL-persisted task param) from both
+  // reading the same agent_messages and both calling Anthropic before either
+  // writes back. Each of these methods' bodies run to completion with no
+  // `await` between the read and the write, so — unlike the caller's own
+  // async RPC round-trip — there's no interleaving window here: this is a
+  // real mutual-exclusion lock, not just a best-effort check.
+
+  /** Returns false if a step is already in flight for this task — caller should no-op rather than race it. */
+  tryAcquireStep(): boolean {
+    const row = this.ctx.storage.sql.exec<{ stepping: number }>("SELECT stepping FROM run_state WHERE id = 0").toArray()[0];
+    if (!row || row.stepping === 1) return false;
+    this.ctx.storage.sql.exec("UPDATE run_state SET stepping = 1 WHERE id = 0");
+    return true;
+  }
+
+  releaseStep(): void {
+    this.ctx.storage.sql.exec("UPDATE run_state SET stepping = 0 WHERE id = 0");
+  }
+
+  /** Returns the new failure count so the caller can decide whether to give up. */
+  recordStepFailure(): number {
+    this.ctx.storage.sql.exec("UPDATE run_state SET consecutive_failures = consecutive_failures + 1 WHERE id = 0");
+    return (
+      this.ctx.storage.sql
+        .exec<{ consecutive_failures: number }>("SELECT consecutive_failures FROM run_state WHERE id = 0")
+        .toArray()[0]?.consecutive_failures ?? 0
+    );
+  }
+
+  resetStepFailures(): void {
+    this.ctx.storage.sql.exec("UPDATE run_state SET consecutive_failures = 0 WHERE id = 0");
   }
 
   async markFinished(summary: string): Promise<void> {

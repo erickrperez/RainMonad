@@ -254,8 +254,28 @@ async function handleFetchPricedData(
   // PolicyLedger.sol) so both rails share one budget-gate and one receipt
   // path — the chain is consulted before money moves either way (PRD §6).
   const fetcher = deps.fetcher ?? fetch;
-  const url = new URL(intent.url, deps.baseUrl).toString();
-  const probe = await fetcher(url, { method: "POST" });
+  let url: string;
+  let probe: Response;
+  try {
+    url = new URL(intent.url, deps.baseUrl).toString();
+    probe = await fetcher(url, { method: "POST" });
+  } catch (err) {
+    // A malformed URL or a failed/cancelled subrequest must not throw here —
+    // this runs before any reservation exists, so nothing needs unwinding,
+    // but an uncaught throw would propagate all the way to the caller and
+    // leave a persisted tool_use with no matching tool_result (a corrupted,
+    // permanently-broken conversation history — see orchestrator.ts).
+    await deps.onReceipt({
+      rail: "X402",
+      outcome: "DECLINED",
+      amountCents: 0,
+      payeeLabel: intent.url,
+      mcc: 0,
+      spentToDate: Number(policy.spentCents),
+      detail: err instanceof Error ? `fetch_failed: ${err.message}` : "fetch_failed",
+    });
+    return;
+  }
 
   if (probe.status !== 402) {
     // Free resource: still receipt it on-chain, at zero value, for an

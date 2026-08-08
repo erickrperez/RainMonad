@@ -28,6 +28,7 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [stepping, setStepping] = useState(false);
   const [autoPlaying, setAutoPlaying] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
   const projection = useProjection(taskId);
 
   const finished = projection?.runState?.finished ?? false;
@@ -38,6 +39,14 @@ export function App() {
     setStepping(true);
     try {
       await api.stepRun(taskId);
+      setStepError(null);
+    } catch (err) {
+      // The server caps its own retries (recordStepFailure in the DO), but
+      // auto-play must never blindly hammer a failing step forever on the
+      // client side either — surface it and stop, rather than retrying
+      // silently until the server-side cap eventually kicks in.
+      setStepError(err instanceof Error ? err.message : "Step failed");
+      setAutoPlaying(false);
     } finally {
       setStepping(false);
     }
@@ -58,6 +67,7 @@ export function App() {
     setSubmitting(true);
     try {
       const { taskId: newTaskId } = await api.startRun(values);
+      setStepError(null);
       setTaskId(newTaskId);
       setAutoPlaying(true);
       window.history.replaceState(null, "", `?task=${newTaskId}`);
@@ -76,6 +86,7 @@ export function App() {
 
   const handleReset = useCallback(() => {
     setAutoPlaying(false);
+    setStepError(null);
     setTaskId(null);
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
@@ -132,6 +143,15 @@ export function App() {
           />
         </section>
       </div>
+
+      {stepError && (
+        <div className="step-error">
+          <span>Step failed: {stepError}</span>
+          <button className="btn btn--sm" onClick={doStep} disabled={stepping}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <Controls
         hasActiveRun={taskId !== null}

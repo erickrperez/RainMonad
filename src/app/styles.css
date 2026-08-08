@@ -566,6 +566,22 @@ a:focus-visible {
   letter-spacing: 0.06em;
 }
 
+/* --- Step error banner --- */
+
+.step-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--declined);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--declined) 12%, transparent);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
 /* --- Controls --- */
 
 .controls {
