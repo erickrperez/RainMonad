@@ -80,7 +80,7 @@ export class LedgerRoom extends DurableObject<Env> {
           finished INTEGER NOT NULL DEFAULT 0,
           summary TEXT,
           pending_injection TEXT,
-          stepping INTEGER NOT NULL DEFAULT 0,
+          stepping_since INTEGER NOT NULL DEFAULT 0,
           consecutive_failures INTEGER NOT NULL DEFAULT 0
         )
       `);
@@ -97,7 +97,7 @@ export class LedgerRoom extends DurableObject<Env> {
         "ALTER TABLE receipts ADD COLUMN card_last4 TEXT",
         "ALTER TABLE receipts ADD COLUMN card_cap_cents INTEGER",
         "ALTER TABLE run_state ADD COLUMN scripted_index INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE run_state ADD COLUMN stepping INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE run_state ADD COLUMN stepping_since INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE run_state ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
       ];
       for (const migration of migrations) {
@@ -217,16 +217,29 @@ export class LedgerRoom extends DurableObject<Env> {
   // async RPC round-trip — there's no interleaving window here: this is a
   // real mutual-exclusion lock, not just a best-effort check.
 
-  /** Returns false if a step is already in flight for this task — caller should no-op rather than race it. */
+  // Stores an acquisition timestamp (0 = free) rather than a plain boolean,
+  // so a lock survives at most STALE_LOCK_MS: a request that dies without
+  // reaching its `finally` (a hard Workers CPU-limit kill doesn't
+  // necessarily unwind normal try/finally — this really happened live, see
+  // orchestrator.ts's stepRun) would otherwise wedge the task forever, with
+  // every future step silently no-op'ing against a lock nothing will ever
+  // release.
+  private static readonly STALE_LOCK_MS = 25_000;
+
+  /** Returns false if a step is already in flight (and not stale) for this task — caller should no-op rather than race it. */
   tryAcquireStep(): boolean {
-    const row = this.ctx.storage.sql.exec<{ stepping: number }>("SELECT stepping FROM run_state WHERE id = 0").toArray()[0];
-    if (!row || row.stepping === 1) return false;
-    this.ctx.storage.sql.exec("UPDATE run_state SET stepping = 1 WHERE id = 0");
+    const row = this.ctx.storage.sql
+      .exec<{ stepping_since: number }>("SELECT stepping_since FROM run_state WHERE id = 0")
+      .toArray()[0];
+    if (!row) return false;
+    const now = Date.now();
+    if (row.stepping_since !== 0 && now - row.stepping_since < LedgerRoom.STALE_LOCK_MS) return false;
+    this.ctx.storage.sql.exec("UPDATE run_state SET stepping_since = ? WHERE id = 0", now);
     return true;
   }
 
   releaseStep(): void {
-    this.ctx.storage.sql.exec("UPDATE run_state SET stepping = 0 WHERE id = 0");
+    this.ctx.storage.sql.exec("UPDATE run_state SET stepping_since = 0 WHERE id = 0");
   }
 
   /** Returns the new failure count so the caller can decide whether to give up. */
