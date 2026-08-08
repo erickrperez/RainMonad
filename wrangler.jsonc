@@ -23,7 +23,7 @@
     "X402_FACILITATOR_URL": "https://x402-facilitator.molandak.org",
     "USDC_ADDRESS": "0x534b2f3A21130d7a60830c2Df862319e593943A3",
     "RAIN_BASE_URL": "https://api-dev.raincards.xyz/v1",
-    "RAIN_LIVE_MINT": "false",
+    "RAIN_LIVE_MINT": "true",
     "DEMO_MODE": "false",
     "ROUTER_LOCAL_PREBLOCK": "false",
     "LEDGER_CONTRACT_ADDRESS": "0x85a7a6fd125898dae22663cee93140e87a5c5bba",

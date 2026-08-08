@@ -28,6 +28,7 @@ const config: RouterConfig = {
   RAIN_API_KEY: requireEnv("RAIN_API_KEY"),
   RAIN_USER_ID: requireEnv("RAIN_USER_ID"),
   RAIN_CONTRACT_ID: requireEnv("RAIN_CONTRACT_ID"),
+  RAIN_LIVE_MINT: process.env.RAIN_LIVE_MINT ?? "true",
   ROUTER_LOCAL_PREBLOCK: process.env.ROUTER_LOCAL_PREBLOCK ?? "false",
 };
 

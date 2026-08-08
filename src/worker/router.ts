@@ -4,8 +4,18 @@
 import type { Intent, Rail, Outcome } from "../lib/types.ts";
 import { PolicyLedgerClient, type LedgerConfig } from "./chain/ledger.ts";
 import { buildSessionId } from "./rain/session.ts";
-import * as rain from "./rain/client.ts";
-import type { RainConfig } from "./rain/client.ts";
+import * as rainLive from "./rain/client.ts";
+import * as rainFixtures from "./rain/fixtures.ts";
+import type { RainConfig, ScopedCard, AuthorizeResult } from "./rain/client.ts";
+
+interface RainDriver {
+  mintScopedCard: (config: RainConfig, args: Parameters<typeof rainLive.mintScopedCard>[1]) => Promise<ScopedCard>;
+  authorize: (config: RainConfig, args: Parameters<typeof rainLive.authorize>[1]) => Promise<AuthorizeResult>;
+  settle: (
+    config: RainConfig,
+    args: Parameters<typeof rainLive.settle>[1],
+  ) => ReturnType<typeof rainLive.settle>;
+}
 import { getX402FetchClient, type BuyerConfig } from "./x402/buyer.ts";
 import { decodePaymentResponseHeader } from "@x402/core/http";
 
@@ -14,6 +24,7 @@ export interface RouterConfig extends LedgerConfig, BuyerConfig {
   RAIN_API_KEY: string;
   RAIN_USER_ID: string;
   RAIN_CONTRACT_ID: string;
+  RAIN_LIVE_MINT: string; // "true" -> live Rain sandbox; "false" or a live-call failure -> fixtures.ts
   ROUTER_LOCAL_PREBLOCK: string; // "true" | "false" — see handlePurchase
 }
 
@@ -147,18 +158,35 @@ async function runCardLifecycle(
   // Rain, not protection in this sandbox (§7.6) — reserve() is what protects.
   const cardCapCents = Math.min(intent.amountCents, Math.floor(Number(remainingCents) / 1.2));
   const { sessionId } = await buildSessionId();
-  const card = await rain.mintScopedCard(rc, {
+  const mintArgs = {
     userId: deps.config.RAIN_USER_ID,
     sessionId,
     amountInUSDCents: cardCapCents,
     allowedMccs: policy.allowedMccs.length > 0 ? [...policy.allowedMccs] : undefined,
     expiresAt: new Date(Number(policy.expiresAt) * 1000).toISOString(),
     idempotencyKey: `${deps.taskId}-${reservationId}`,
-  });
+  };
+
+  // Kill switch (PRD §16.4): RAIN_LIVE_MINT="false" always uses fixtures; a
+  // live call that throws (outage/quota) also falls back to fixtures for
+  // the rest of THIS purchase, so a run never dies mid-demo. The two never
+  // mix within one purchase — auth/settle always match whichever driver
+  // actually minted the card.
+  let driver: RainDriver = deps.config.RAIN_LIVE_MINT === "true" ? rainLive : rainFixtures;
+  let usingFixture = driver === rainFixtures;
+  let card: ScopedCard;
+  try {
+    card = await driver.mintScopedCard(rc, mintArgs);
+  } catch (err) {
+    if (usingFixture) throw err;
+    driver = rainFixtures;
+    usingFixture = true;
+    card = await driver.mintScopedCard(rc, mintArgs);
+  }
 
   // Step 3: authorize with the intent's actual merchant/MCC — Rain, not our
   // code, decides whether an out-of-category purchase gets through.
-  const auth = await rain.authorize(rc, {
+  const auth = await driver.authorize(rc, {
     cardId: card.id,
     amountCents: intent.amountCents,
     merchantName: intent.merchantName,
@@ -188,14 +216,18 @@ async function runCardLifecycle(
     return;
   }
 
-  // Step 5: settle the full authorized amount, then finalize.
-  await rain.settle(rc, { transactionId: auth.transactionId, amountCents: intent.amountCents });
+  // Step 5: settle the full authorized amount, then finalize. The detail
+  // prefix records which driver actually ran this purchase — `runRefund`
+  // reads it back to route a refund through the matching driver, since a
+  // fixture transactionId doesn't exist in real Rain and vice versa.
+  await driver.settle(rc, { transactionId: auth.transactionId, amountCents: intent.amountCents });
+  const detail = `${usingFixture ? "fixture" : "rain"}:${auth.transactionId}`;
   const { txHash } = await deps.ledger.finalize({
     taskId: deps.taskId,
     reservationId,
     outcome: "SETTLED",
     finalAmountCents: BigInt(intent.amountCents),
-    detail: `rain:${auth.transactionId}`,
+    detail,
   });
   await deps.onReceipt({
     rail: "CARD",
@@ -204,7 +236,7 @@ async function runCardLifecycle(
     payeeLabel: intent.merchantName,
     mcc: intent.mcc,
     spentToDate: Number(policy.spentCents) + intent.amountCents,
-    detail: `rain:${auth.transactionId}`,
+    detail,
     txHash,
     reservationId: reservationId.toString(),
     cardLast4: card.last4,

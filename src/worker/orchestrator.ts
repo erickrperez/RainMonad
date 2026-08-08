@@ -6,6 +6,8 @@ import type { Env } from "./env.ts";
 import { PolicyLedgerClient } from "./chain/ledger.ts";
 import { routeIntent, type RouterDeps } from "./router.ts";
 import { getNextDemoStep } from "./demo-mode.ts";
+import * as rainLive from "./rain/client.ts";
+import * as rainFixtures from "./rain/fixtures.ts";
 import {
   stepAgent,
   toolResultMessage,
@@ -77,22 +79,31 @@ export async function runRefund(
   if (!receipt || receipt.outcome !== "SETTLED" || !receipt.reservationId) {
     return { ok: false, error: "receipt not found or not refundable" };
   }
-  const transactionId = receipt.detail.startsWith("rain:") ? receipt.detail.slice("rain:".length) : null;
+  // A settled receipt's detail is prefixed by whichever driver actually ran
+  // it (see router.ts's runCardLifecycle) — a fixture transactionId doesn't
+  // exist in real Rain and vice versa, so the refund must match.
+  const usingFixture = receipt.detail.startsWith("fixture:");
+  const transactionId = usingFixture
+    ? receipt.detail.slice("fixture:".length)
+    : receipt.detail.startsWith("rain:")
+      ? receipt.detail.slice("rain:".length)
+      : null;
   if (!transactionId) return { ok: false, error: "receipt has no Rain transaction to refund" };
 
-  const { refund } = await import("./rain/client.ts");
+  const refund = usingFixture ? rainFixtures.refund : rainLive.refund;
   const refunded = await refund(
     { baseUrl: env.RAIN_BASE_URL, apiKey: env.RAIN_API_KEY },
     { transactionId, amountCents: args.amountCents },
   );
 
+  const refundDetail = `${usingFixture ? "fixture" : "rain"}:${refunded.transactionId}`;
   const ledger = new PolicyLedgerClient(env);
   const { txHash } = await ledger.finalize({
     taskId: args.taskId,
     reservationId: BigInt(receipt.reservationId),
     outcome: "REFUNDED",
     finalAmountCents: BigInt(args.amountCents),
-    detail: `rain:${refunded.transactionId}`,
+    detail: refundDetail,
   });
 
   const spentToDate = Math.max(0, (projection?.policy.budgetCents ?? 0) - (projection?.remaining ?? 0) - args.amountCents);
@@ -104,8 +115,10 @@ export async function runRefund(
     payeeLabel: receipt.payeeLabel,
     mcc: receipt.mcc,
     spentToDate,
-    detail: `rain:${refunded.transactionId}`,
+    detail: refundDetail,
     txHash,
+    cardLast4: receipt.cardLast4,
+    cardCapCents: receipt.cardCapCents,
   });
 
   return { ok: true };
