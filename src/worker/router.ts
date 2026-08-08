@@ -1,0 +1,314 @@
+// The router — the only component that touches money (PRD §9). The LLM
+// never calls Rain or x402 directly; it emits Intents, and this module
+// decides the rail, executes, and receipts every outcome.
+import type { Intent, Rail, Outcome } from "../lib/types";
+import { PolicyLedgerClient, type LedgerConfig } from "./chain/ledger";
+import { buildSessionId } from "./rain/session";
+import * as rain from "./rain/client";
+import type { RainConfig } from "./rain/client";
+import { getX402FetchClient, type BuyerConfig } from "./x402/buyer";
+import { decodePaymentResponseHeader } from "@x402/core/http";
+
+export interface RouterConfig extends LedgerConfig, BuyerConfig {
+  RAIN_BASE_URL: string;
+  RAIN_API_KEY: string;
+  RAIN_USER_ID: string;
+  RAIN_CONTRACT_ID: string;
+  ROUTER_LOCAL_PREBLOCK: string; // "true" | "false" — see handlePurchase
+}
+
+export interface ReceiptInput {
+  rail: Rail;
+  outcome: Outcome;
+  amountCents: number;
+  payeeLabel: string;
+  mcc: number;
+  spentToDate: number;
+  detail: string;
+  txHash?: string;
+}
+
+export interface RouterDeps {
+  config: RouterConfig;
+  ledger: PolicyLedgerClient;
+  taskId: `0x${string}`;
+  /** Persists a receipt into the task's live projection (LedgerRoom DO). */
+  onReceipt: (receipt: ReceiptInput) => Promise<void>;
+}
+
+function rainConfig(config: RouterConfig): RainConfig {
+  return { baseUrl: config.RAIN_BASE_URL, apiKey: config.RAIN_API_KEY };
+}
+
+export async function routeIntent(deps: RouterDeps, intent: Intent): Promise<void> {
+  const policy = await deps.ledger.getPolicy(deps.taskId);
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+  if (nowSec > policy.expiresAt) {
+    await deps.onReceipt({
+      rail: intent.kind === "purchase" ? "CARD" : "X402",
+      outcome: "DECLINED",
+      amountCents: intent.kind === "purchase" ? intent.amountCents : 0,
+      payeeLabel: intent.kind === "purchase" ? intent.merchantName : intent.url,
+      mcc: intent.kind === "purchase" ? intent.mcc : 0,
+      spentToDate: Number(policy.spentCents),
+      detail: "policy_expired",
+    });
+    return;
+  }
+
+  if (intent.kind === "purchase") {
+    await handlePurchase(deps, intent, policy);
+  } else {
+    await handleFetchPricedData(deps, intent, policy);
+  }
+}
+
+type Policy = Awaited<ReturnType<PolicyLedgerClient["getPolicy"]>>;
+
+async function handlePurchase(
+  deps: RouterDeps,
+  intent: Extract<Intent, { kind: "purchase" }>,
+  policy: Policy,
+): Promise<void> {
+  const remainingCents = policy.budgetCents - policy.spentCents - policy.reservedCents;
+  const mccAllowed = policy.allowedMccs.length === 0 || policy.allowedMccs.includes(intent.mcc);
+
+  // ROUTER_LOCAL_PREBLOCK is a debugging escape hatch only. The demo-critical
+  // rule (PRD §9) is: an MCC violation must always reach Rain so the card
+  // network — not our own code — is the thing that declines it. Only a pure
+  // budget violation on an otherwise-allowed MCC short-circuits locally,
+  // since reserve() would revert anyway and Rain has nothing to add there.
+  const naivePreblock = deps.config.ROUTER_LOCAL_PREBLOCK === "true" && !mccAllowed;
+  if (naivePreblock || (mccAllowed && BigInt(intent.amountCents) > remainingCents)) {
+    await deps.onReceipt({
+      rail: "CARD",
+      outcome: "DECLINED",
+      amountCents: intent.amountCents,
+      payeeLabel: intent.merchantName,
+      mcc: intent.mcc,
+      spentToDate: Number(policy.spentCents),
+      detail: naivePreblock ? "mcc_not_allowed_preblocked" : "budget_exceeded",
+    });
+    return;
+  }
+
+  await runCardLifecycle(deps, intent, policy, remainingCents);
+}
+
+async function runCardLifecycle(
+  deps: RouterDeps,
+  intent: Extract<Intent, { kind: "purchase" }>,
+  policy: Policy,
+  remainingCents: bigint,
+): Promise<void> {
+  const rc = rainConfig(deps.config);
+
+  // Step 1: reserve on-chain — the budget gate. May revert (e.g. a race
+  // against another purchase); that's a DECLINED receipt with no txHash,
+  // since nothing was actually reserved for finalize() to close out.
+  let reservationId: bigint;
+  try {
+    const reserved = await deps.ledger.reserve({
+      taskId: deps.taskId,
+      amountCents: BigInt(intent.amountCents),
+      mcc: intent.mcc,
+      payeeLabel: intent.merchantName,
+    });
+    reservationId = reserved.reservationId;
+  } catch (err) {
+    await deps.onReceipt({
+      rail: "CARD",
+      outcome: "DECLINED",
+      amountCents: intent.amountCents,
+      payeeLabel: intent.merchantName,
+      mcc: intent.mcc,
+      spentToDate: Number(policy.spentCents),
+      detail: "budget_exceeded",
+    });
+    return;
+  }
+
+  // Step 2: mint a scoped card sized so Rain's 1.2x hold ceiling can never
+  // exceed the policy's remaining budget (PRD §6). Hygiene against real
+  // Rain, not protection in this sandbox (§7.6) — reserve() is what protects.
+  const cardCapCents = Math.min(intent.amountCents, Math.floor(Number(remainingCents) / 1.2));
+  const { sessionId } = await buildSessionId();
+  const card = await rain.mintScopedCard(rc, {
+    userId: deps.config.RAIN_USER_ID,
+    sessionId,
+    amountInUSDCents: cardCapCents,
+    allowedMccs: policy.allowedMccs.length > 0 ? [...policy.allowedMccs] : undefined,
+    expiresAt: new Date(Number(policy.expiresAt) * 1000).toISOString(),
+    idempotencyKey: `${deps.taskId}-${reservationId}`,
+  });
+
+  // Step 3: authorize with the intent's actual merchant/MCC — Rain, not our
+  // code, decides whether an out-of-category purchase gets through.
+  const auth = await rain.authorize(rc, {
+    cardId: card.id,
+    amountCents: intent.amountCents,
+    merchantName: intent.merchantName,
+    mcc: intent.mcc,
+  });
+
+  if (auth.status === "declined") {
+    const { txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId,
+      outcome: "DECLINED",
+      finalAmountCents: 0n,
+      detail: auth.declinedReason,
+    });
+    await deps.onReceipt({
+      rail: "CARD",
+      outcome: "DECLINED",
+      amountCents: intent.amountCents,
+      payeeLabel: intent.merchantName,
+      mcc: intent.mcc,
+      spentToDate: Number(policy.spentCents),
+      detail: auth.declinedReason,
+      txHash,
+    });
+    return;
+  }
+
+  // Step 5: settle the full authorized amount, then finalize.
+  await rain.settle(rc, { transactionId: auth.transactionId, amountCents: intent.amountCents });
+  const { txHash } = await deps.ledger.finalize({
+    taskId: deps.taskId,
+    reservationId,
+    outcome: "SETTLED",
+    finalAmountCents: BigInt(intent.amountCents),
+    detail: `rain:${auth.transactionId}`,
+  });
+  await deps.onReceipt({
+    rail: "CARD",
+    outcome: "SETTLED",
+    amountCents: intent.amountCents,
+    payeeLabel: intent.merchantName,
+    mcc: intent.mcc,
+    spentToDate: Number(policy.spentCents) + intent.amountCents,
+    detail: `rain:${auth.transactionId}`,
+    txHash,
+  });
+  // Step 6: the card is now canceled by Rain automatically — no reuse.
+}
+
+async function handleFetchPricedData(
+  deps: RouterDeps,
+  intent: Extract<Intent, { kind: "fetch_priced_data" }>,
+  policy: Policy,
+): Promise<void> {
+  // reserve()/finalize() are rail-agnostic (mcc 0 => X402 on finalize, see
+  // PolicyLedger.sol) so both rails share one budget-gate and one receipt
+  // path — the chain is consulted before money moves either way (PRD §6).
+  const probe = await fetch(intent.url, { method: "POST" });
+
+  if (probe.status !== 402) {
+    // Free resource: still receipt it on-chain, at zero value, for an
+    // unbroken audit trail (PRD §9).
+    const reserved = await deps.ledger.reserve({
+      taskId: deps.taskId,
+      amountCents: 0n,
+      mcc: 0,
+      payeeLabel: new URL(intent.url).host,
+    });
+    const { txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId: reserved.reservationId,
+      outcome: "SETTLED",
+      finalAmountCents: 0n,
+      detail: "free",
+    });
+    await deps.onReceipt({
+      rail: "X402",
+      outcome: "SETTLED",
+      amountCents: 0,
+      payeeLabel: new URL(intent.url).host,
+      mcc: 0,
+      spentToDate: Number(policy.spentCents),
+      detail: "free",
+      txHash,
+    });
+    return;
+  }
+
+  // Determine the priced amount from the 402 challenge before reserving.
+  const paymentRequiredHeader = probe.headers.get("payment-required");
+  const priceCents = paymentRequiredHeader ? decodePriceCents(paymentRequiredHeader) : 0;
+
+  let reservationId: bigint;
+  try {
+    const reserved = await deps.ledger.reserve({
+      taskId: deps.taskId,
+      amountCents: BigInt(priceCents),
+      mcc: 0,
+      payeeLabel: new URL(intent.url).host,
+    });
+    reservationId = reserved.reservationId;
+  } catch {
+    await deps.onReceipt({
+      rail: "X402",
+      outcome: "DECLINED",
+      amountCents: priceCents,
+      payeeLabel: new URL(intent.url).host,
+      mcc: 0,
+      spentToDate: Number(policy.spentCents),
+      detail: "budget_exceeded",
+    });
+    return;
+  }
+
+  try {
+    const fetchWithPayment = await getX402FetchClient(deps.config);
+    const paid = await fetchWithPayment(intent.url, { method: "POST" });
+    const responseHeader = paid.headers.get("payment-response");
+    const settlement = responseHeader ? decodePaymentResponseHeader(responseHeader) : undefined;
+
+    const { txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId,
+      outcome: "SETTLED",
+      finalAmountCents: BigInt(priceCents),
+      detail: settlement?.transaction ?? "x402:settled",
+    });
+    await deps.onReceipt({
+      rail: "X402",
+      outcome: "SETTLED",
+      amountCents: priceCents,
+      payeeLabel: new URL(intent.url).host,
+      mcc: 0,
+      spentToDate: Number(policy.spentCents) + priceCents,
+      detail: settlement?.transaction ?? "x402:settled",
+      txHash,
+    });
+  } catch (err) {
+    // Facilitator/payment failure must not kill the run (PRD §8.4).
+    const { txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId,
+      outcome: "DECLINED",
+      finalAmountCents: 0n,
+      detail: err instanceof Error ? err.message : "x402_payment_failed",
+    });
+    await deps.onReceipt({
+      rail: "X402",
+      outcome: "DECLINED",
+      amountCents: priceCents,
+      payeeLabel: new URL(intent.url).host,
+      mcc: 0,
+      spentToDate: Number(policy.spentCents),
+      detail: err instanceof Error ? err.message : "x402_payment_failed",
+      txHash,
+    });
+  }
+}
+
+function decodePriceCents(paymentRequiredHeader: string): number {
+  const decoded = JSON.parse(atob(paymentRequiredHeader)) as {
+    accepts?: { amount?: string }[];
+  };
+  const amount = decoded.accepts?.[0]?.amount;
+  return amount ? Number(amount) : 0;
+}
