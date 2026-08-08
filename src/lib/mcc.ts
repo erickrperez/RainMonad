@@ -3,7 +3,14 @@ const MCC_LABELS: Record<number, string> = {
   5814: "Fast Food",
   5732: "Electronics Stores",
   5311: "Department Stores",
+  5411: "Grocery Stores",
+  4121: "Taxi/Rideshare",
 };
+
+export const MCC_OPTIONS: { mcc: number; label: string }[] = Object.entries(MCC_LABELS).map(([mcc, label]) => ({
+  mcc: Number(mcc),
+  label,
+}));
 
 export function mccLabel(mcc: number): string {
   if (mcc === 0) return "N/A";

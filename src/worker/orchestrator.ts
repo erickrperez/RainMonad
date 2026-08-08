@@ -136,8 +136,9 @@ export async function stepRun(
   }
 
   if (runState.demoMode) {
-    const step = getNextDemoStep(runState.stepIndex, runState.hasPendingInjection);
-    if (runState.hasPendingInjection) await room.consumeInjection();
+    const wasInjected = runState.hasPendingInjection;
+    const step = getNextDemoStep(runState.scriptedIndex, wasInjected);
+    if (wasInjected) await room.consumeInjection();
 
     if (step.kind === "finish") {
       await room.appendTranscript("assistant", step.summary);
@@ -147,6 +148,9 @@ export async function stepRun(
     await room.appendTranscript("assistant", step.assistantText);
     await routeIntent(routerDeps, step.intent);
     await room.advanceStep();
+    // An injected turn consumes a step but must not consume the scripted
+    // sequence's next slot — otherwise injecting early skips a real step.
+    if (!wasInjected) await room.advanceScriptedStep();
     return { finished: false, stepIndex: runState.stepIndex + 1 };
   }
 

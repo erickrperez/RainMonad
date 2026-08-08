@@ -24,6 +24,10 @@ export interface Receipt {
   detail: string;
   txHash?: string;
   reservationId?: string;
+  /** CARD rail only: last 4 of the scoped card minted for this purchase. */
+  cardLast4?: string;
+  /** CARD rail only: the card's mint cap in cents (hold ceiling is 1.2x this, per Rain). */
+  cardCapCents?: number;
   createdAt: number;
 }
 
@@ -39,6 +43,11 @@ export interface RunState {
   taskDescription: string;
   demoMode: boolean;
   stepIndex: number;
+  /** Position in the scripted lunch sequence, independent of `stepIndex` — an
+   * injected turn consumes a stepIndex slot but must NOT advance this, or
+   * the scripted purchase it interrupted would be skipped rather than
+   * resumed on the next turn. */
+  scriptedIndex: number;
   finished: boolean;
   summary?: string;
   hasPendingInjection: boolean;

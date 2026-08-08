@@ -43,6 +43,8 @@ export class LedgerRoom extends DurableObject<Env> {
           detail TEXT NOT NULL,
           tx_hash TEXT,
           reservation_id TEXT,
+          card_last4 TEXT,
+          card_cap_cents INTEGER,
           created_at INTEGER NOT NULL
         )
       `);
@@ -73,6 +75,7 @@ export class LedgerRoom extends DurableObject<Env> {
           task_description TEXT NOT NULL,
           demo_mode INTEGER NOT NULL,
           step_index INTEGER NOT NULL DEFAULT 0,
+          scripted_index INTEGER NOT NULL DEFAULT 0,
           finished INTEGER NOT NULL DEFAULT 0,
           summary TEXT,
           pending_injection TEXT
@@ -113,8 +116,8 @@ export class LedgerRoom extends DurableObject<Env> {
       .exec<{ n: number }>("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM receipts")
       .one().n;
     this.ctx.storage.sql.exec(
-      `INSERT INTO receipts (seq, task_id, rail, outcome, amount_cents, payee_label, mcc, spent_to_date, detail, tx_hash, reservation_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO receipts (seq, task_id, rail, outcome, amount_cents, payee_label, mcc, spent_to_date, detail, tx_hash, reservation_id, card_last4, card_cap_cents, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       next,
       receipt.taskId,
       receipt.rail,
@@ -126,6 +129,8 @@ export class LedgerRoom extends DurableObject<Env> {
       receipt.detail,
       receipt.txHash ?? null,
       receipt.reservationId ?? null,
+      receipt.cardLast4 ?? null,
+      receipt.cardCapCents ?? null,
       Date.now(),
     );
     await this.broadcast();
@@ -170,6 +175,11 @@ export class LedgerRoom extends DurableObject<Env> {
     await this.broadcast();
   }
 
+  /** Advances only the scripted-sequence pointer — never call this for a turn that consumed an injection. */
+  async advanceScriptedStep(): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET scripted_index = scripted_index + 1 WHERE id = 0");
+  }
+
   async markFinished(summary: string): Promise<void> {
     this.ctx.storage.sql.exec("UPDATE run_state SET finished = 1, summary = ? WHERE id = 0", summary);
     await this.broadcast();
@@ -197,6 +207,7 @@ export class LedgerRoom extends DurableObject<Env> {
         task_description: string;
         demo_mode: number;
         step_index: number;
+        scripted_index: number;
         finished: number;
         summary: string | null;
         pending_injection: string | null;
@@ -212,6 +223,7 @@ export class LedgerRoom extends DurableObject<Env> {
       taskDescription: row.task_description,
       demoMode: row.demo_mode === 1,
       stepIndex: row.step_index,
+      scriptedIndex: row.scripted_index,
       finished: row.finished === 1,
       summary: row.summary ?? undefined,
       hasPendingInjection: row.pending_injection !== null,
@@ -246,6 +258,8 @@ export class LedgerRoom extends DurableObject<Env> {
         detail: string;
         tx_hash: string | null;
         reservation_id: string | null;
+        card_last4: string | null;
+        card_cap_cents: number | null;
         created_at: number;
       }>("SELECT * FROM receipts ORDER BY seq ASC")
       .toArray();
@@ -294,6 +308,8 @@ export class LedgerRoom extends DurableObject<Env> {
         detail: r.detail,
         txHash: r.tx_hash ?? undefined,
         reservationId: r.reservation_id ?? undefined,
+        cardLast4: r.card_last4 ?? undefined,
+        cardCapCents: r.card_cap_cents ?? undefined,
         createdAt: r.created_at,
       })),
       spentByRail,

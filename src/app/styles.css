@@ -391,14 +391,210 @@ a:focus-visible {
   border-color: var(--refunded);
 }
 
+/* --- Run setup form --- */
+
+.run-setup {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-row {
+  display: flex;
+  gap: 16px;
+}
+
+.field-row .field {
+  flex: 1;
+}
+
+.field-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.field-input {
+  background: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 10px 12px;
+  width: 100%;
+}
+
+.field-input:focus-visible {
+  outline: 2px solid var(--rail-x402);
+  outline-offset: 1px;
+}
+
+.field-input--sm {
+  width: 120px;
+}
+
+.mcc-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.mcc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  color: var(--text-muted);
+}
+
+.mcc-chip--active {
+  border-color: var(--rail-card);
+  color: var(--text-primary);
+}
+
+.mcc-custom {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.mode-toggle {
+  display: flex;
+  gap: 12px;
+}
+
+.mode-option {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.mode-option--active {
+  border-color: var(--rail-x402);
+}
+
+.mode-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mode-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.btn--sm {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+
+/* --- Card panel --- */
+
+.card-panel {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 20px;
+}
+
+.card-visual {
+  background: linear-gradient(135deg, #1c2534, #10151f);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card-visual-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.card-visual-row--sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.card-visual-network {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--rail-card);
+}
+
+.card-visual-status {
+  color: var(--text-muted);
+}
+
+.card-visual-number {
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+
 /* --- Controls --- */
 
 .controls {
   display: flex;
+  flex-direction: column;
   gap: 12px;
   padding-top: 20px;
   margin-top: 20px;
   border-top: 1px solid var(--hairline);
+}
+
+.controls-row {
+  display: flex;
+  gap: 12px;
+}
+
+.controls-row--inject {
+  align-items: center;
+}
+
+.controls-row--inject .field-input {
+  flex: 1;
+}
+
+.controls-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .btn {

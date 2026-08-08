@@ -27,6 +27,8 @@ export interface ReceiptInput {
   detail: string;
   txHash?: string;
   reservationId?: string;
+  cardLast4?: string;
+  cardCapCents?: number;
 }
 
 export interface RouterDeps {
@@ -180,6 +182,8 @@ async function runCardLifecycle(
       spentToDate: Number(policy.spentCents),
       detail: auth.declinedReason,
       txHash,
+      cardLast4: card.last4,
+      cardCapCents,
     });
     return;
   }
@@ -203,6 +207,8 @@ async function runCardLifecycle(
     detail: `rain:${auth.transactionId}`,
     txHash,
     reservationId: reservationId.toString(),
+    cardLast4: card.last4,
+    cardCapCents,
   });
   // Step 6: the card is now canceled by Rain automatically — no reuse.
 }
