@@ -341,13 +341,47 @@ async function runCardLifecycle(
   // fixture transactionId doesn't exist in real Rain and vice versa.
   await driver.settle(rc, { transactionId: auth.transactionId, amountCents: intent.amountCents });
   const detail = `${usingFixture ? "fixture" : "rain"}:${auth.transactionId}`;
-  const { txHash } = await deps.ledger.finalize({
-    taskId: deps.taskId,
-    reservationId,
-    outcome: "SETTLED",
-    finalAmountCents: BigInt(intent.amountCents),
-    detail,
-  });
+  let txHash: `0x${string}` | undefined;
+  try {
+    ({ txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId,
+      outcome: "SETTLED",
+      finalAmountCents: BigInt(intent.amountCents),
+      detail,
+    }));
+  } catch (err) {
+    // Authorization and settlement with Rain already succeeded — real
+    // money is committed regardless of what happens next, so this call
+    // failing (an RPC/network blip, not a real revert) must never mean the
+    // purchase silently has no receipt at all. Found live: exactly this,
+    // in production, when execute_plan's second sequential purchase in one
+    // request hit a transient finalize() failure — the on-chain state was
+    // correct (category spend reflected the real settle) but the local
+    // projection showed nothing, so the agent assumed it had failed and
+    // retried, and only the category cap's own headroom happened to catch
+    // the resulting duplicate attempt.
+    //
+    // Retrying finalize() with identical arguments is safe even if the
+    // first attempt actually landed: the contract reverts
+    // ReservationNotActive on a genuine double-finalize rather than
+    // double-applying it (PolicyLedger.sol), so this either completes the
+    // real finalize we never confirmed, or — via that specific revert —
+    // confirms it already went through.
+    try {
+      ({ txHash } = await deps.ledger.finalize({
+        taskId: deps.taskId,
+        reservationId,
+        outcome: "SETTLED",
+        finalAmountCents: BigInt(intent.amountCents),
+        detail,
+      }));
+    } catch (retryErr) {
+      const alreadyFinalized = retryErr instanceof Error && retryErr.message.includes("ReservationNotActive");
+      if (!alreadyFinalized) throw err; // a genuinely different failure — surface the original error, not this one
+      txHash = undefined; // already finalized by the first attempt; we just never observed its txHash
+    }
+  }
   await deps.onReceipt({
     rail: "CARD",
     outcome: "SETTLED",
