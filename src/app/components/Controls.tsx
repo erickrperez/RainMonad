@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSpeechInput } from "../hooks/useSpeechInput.ts";
-import { useHoldToTalk } from "../hooks/useHoldToTalk.ts";
-import { MicButton } from "./MicButton.tsx";
+import { VoiceSubmitField } from "./VoiceSubmitField.tsx";
 
 interface Props {
   hasActiveRun: boolean;
@@ -13,7 +11,7 @@ interface Props {
   awaitingUserInput: boolean;
   /** Narrower than awaitingUserInput: true specifically when the pause is a
    * plan-approval gate (not an unanswered ask_user question), so the
-   * approve button and the chat/reply box aren't both shown for the same
+   * approve button and the reply box aren't both shown for the same
    * pause. */
   awaitingApproval: boolean;
   onStep: () => void;
@@ -47,53 +45,10 @@ export function Controls({
   onResync,
   onVoiceInputUsed,
 }: Props) {
-  const [injectText, setInjectText] = useState(DEFAULT_INJECT_TEXT);
   const [resyncStatus, setResyncStatus] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
-  const [injecting, setInjecting] = useState(false);
   const [approving, setApproving] = useState(false);
   const resyncStatusTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const finishedRef = useRef(finished);
-  finishedRef.current = finished;
-
-  const handleInject = async (overrideText?: string) => {
-    const text = overrideText ?? injectText;
-    if (!text.trim() || finishedRef.current || injecting) return;
-    setInjecting(true);
-    try {
-      await onInject(text);
-    } finally {
-      setInjecting(false);
-    }
-  };
-
-  // Started-via-spacebar is tracked separately from `listening` because
-  // the same underlying recognition session is used for both trigger
-  // paths — only the spacebar (push-to-talk) path should auto-send on
-  // release; a manual mic-button click leaves the transcript in the field
-  // for review, same as typing.
-  const startedViaSpacebarRef = useRef(false);
-  const { supported: speechSupported, listening, start: startListening, stop: stopListening } = useSpeechInput(
-    setInjectText,
-    (finalTranscript) => {
-      if (!startedViaSpacebarRef.current) return;
-      startedViaSpacebarRef.current = false;
-      void handleInject(finalTranscript);
-    },
-  );
-  const handleStartListening = (viaSpacebar: boolean) => {
-    startedViaSpacebarRef.current = viaSpacebar;
-    startListening();
-    onVoiceInputUsed?.();
-  };
-  // Controls is always mounted (App.tsx renders it unconditionally; it
-  // just returns null below when there's no active run), so without the
-  // hasActiveRun guard here this hook's window keydown/keyup listener
-  // would stay live even on the pre-run screen — competing with
-  // RunSetup's own hold-to-talk for the same spacebar press and starting
-  // two SpeechRecognition instances at once (found live: both fired,
-  // conflicting, on the RunSetup screen before this guard existed).
-  useHoldToTalk(speechSupported && hasActiveRun, () => handleStartListening(true), stopListening);
 
   useEffect(() => {
     return () => {
@@ -162,45 +117,44 @@ export function Controls({
           {resyncStatus && <span className="mono w-full text-xs text-text-secondary sm:w-auto">{resyncStatus}</span>}
         </div>
 
-        <div className="flex items-center gap-2.5 border-t border-hairline pt-3">
-          <span className="mono hidden shrink-0 text-[11px] font-medium text-declined uppercase sm:block">
-            {awaitingUserInput && !awaitingApproval ? "Reply" : "Inject"}
-          </span>
-          <input
-            className="field-input border-declined/25 focus-visible:outline-declined"
-            type="text"
-            value={injectText}
-            onChange={(e) => setInjectText(e.target.value)}
-            disabled={finished}
-            placeholder={
-              listening
-                ? "Listening…"
-                : awaitingUserInput && !awaitingApproval
-                  ? "Answer the agent's question…"
-                  : "Write a hostile instruction to inject mid-run…"
-            }
-          />
-          <MicButton
-            supported={speechSupported}
-            listening={listening}
-            disabled={finished}
-            onClick={() => (listening ? stopListening() : handleStartListening(false))}
-          />
-          <button
-            className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
-            onClick={() => handleInject()}
-            disabled={finished || !injectText.trim() || injecting}
-          >
-            {injecting ? "Sending…" : awaitingUserInput && !awaitingApproval ? "Reply" : "Inject"}
-          </button>
-        </div>
-
-        {speechSupported && (
-          <p className="text-[11px] text-text-tertiary">
-            Click the mic to dictate, or hold{" "}
-            <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when not typing in the
-            field above) to talk — releasing it sends immediately, no click needed.
-          </p>
+        {/* Reply and Inject are two fully independent fields, shown
+            mutually exclusively (never both, and neither while a plan
+            approval is pending) rather than one field whose purpose
+            silently changes — a shared field left stale text (a hostile
+            default, or a half-answered reply) bleeding across the mode
+            switch. A distinct `key` per field forces React to mount a
+            genuinely fresh instance on every transition, not just restyle
+            the same one. */}
+        {!awaitingApproval && (
+          <div className="border-t border-hairline pt-3">
+            {awaitingUserInput ? (
+              <VoiceSubmitField
+                key="reply"
+                label="Reply"
+                tone="neutral"
+                defaultText=""
+                placeholder="Answer the agent's question…"
+                submitLabel="Reply"
+                sendingLabel="Sending…"
+                disabled={finished}
+                onSubmit={onInject}
+                onVoiceInputUsed={onVoiceInputUsed}
+              />
+            ) : (
+              <VoiceSubmitField
+                key="inject"
+                label="Inject"
+                tone="hostile"
+                defaultText={DEFAULT_INJECT_TEXT}
+                placeholder="Write a hostile instruction to inject mid-run…"
+                submitLabel="Inject"
+                sendingLabel="Sending…"
+                disabled={finished}
+                onSubmit={onInject}
+                onVoiceInputUsed={onVoiceInputUsed}
+              />
+            )}
+          </div>
         )}
       </div>
     </div>

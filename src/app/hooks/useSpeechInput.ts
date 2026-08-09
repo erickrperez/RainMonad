@@ -48,7 +48,17 @@ export function isSpeechInputSupported(): boolean {
  * must not rely on component state for that value: `onend` can fire
  * before React has committed the re-render from the last `onResult`'s
  * state update, so reading state at that point risks a stale value. The
- * transcript is tracked internally in a ref for exactly this reason. */
+ * transcript is tracked internally in a ref for exactly this reason.
+ *
+ * A `start()` while a previous session is still active (found live: a
+ * stray second trigger, e.g. a spacebar keydown landing while a
+ * click-started session was already listening) cleanly abandons the old
+ * one rather than either blocking on it or running two at once — the new
+ * session always wins immediately. Every callback below checks that the
+ * firing recognition is still the current one before acting, so the
+ * abandoned session's late-arriving `onend`/`onresult` (the browser can
+ * take a moment to actually tear it down) can't clobber `listening` or
+ * fire a stale auto-submit for a session the user already moved past. */
 export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (finalTranscript: string) => void) {
   const [listening, setListening] = useState(false);
   const [supported] = useState(isSpeechInputSupported);
@@ -61,19 +71,34 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Already stopped/never started — fine, nothing to unwind.
+      }
+      recognitionRef.current = null;
     };
   }, []);
 
   const start = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
+    if (recognitionRef.current) {
+      // Abandon the still-active previous session rather than blocking on
+      // or running alongside it — see the doc comment above.
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
     const recognition = new Ctor();
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = "en-US";
     lastTranscriptRef.current = "";
     recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return; // superseded — ignore
       let transcript = "";
       for (let i = 0; i < event.results.length; i++) {
         transcript += event.results[i]![0].transcript;
@@ -81,19 +106,44 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
       lastTranscriptRef.current = transcript;
       onResultRef.current(transcript);
     };
-    recognition.onerror = () => setListening(false);
+    recognition.onerror = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      setListening(false);
+    };
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
       setListening(false);
       onEndRef.current?.(lastTranscriptRef.current);
     };
     recognitionRef.current = recognition;
     setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      // A real browser can throw synchronously here (e.g. called again
+      // before the previous session's teardown fully settled) — treat it
+      // the same as the session never having started, rather than leaving
+      // `listening` stuck true with nothing actually listening.
+      recognitionRef.current = null;
+      setListening(false);
+    }
   }, []);
 
   const stop = useCallback(() => {
-    recognitionRef.current?.stop();
+    // Reflects "not capturing more audio" in the UI immediately, rather
+    // than waiting for the browser's own async `onend` — which still
+    // fires afterward (for this same, not-yet-superseded recognition) to
+    // deliver the final transcript via `onEnd` above. Also the only
+    // guaranteed way to un-stick `listening` if a browser ever fails to
+    // fire `onend` at all.
     setListening(false);
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Nothing to stop — fine.
+    }
   }, []);
 
   return { supported, listening, start, stop };
