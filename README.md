@@ -29,7 +29,7 @@ The LLM never calls Rain or x402 directly — it emits intents (`fetch_priced_da
 | Layer | Choice |
 |---|---|
 | Runtime | Cloudflare Workers + Durable Objects (SQLite-backed, WebSocket hibernation) |
-| Chain | Monad testnet (10143), contract at [`0x4dd535d7d20da200e37fb2c6fc6513443a85c835`](https://monadvision.com/address/0x4dd535d7d20da200e37fb2c6fc6513443a85c835) (v2, per-category caps) |
+| Chain | Monad testnet (10143), contract at [`0x4dd535d7d20da200e37fb2c6fc6513443a85c835`](https://testnet.monadscan.com/address/0x4dd535d7d20da200e37fb2c6fc6513443a85c835) (v2, per-category caps) |
 | Chain client | viem, signed by a **Privy server wallet** (`createViemAccount`) — no raw private keys anywhere |
 | x402 | `@x402/core`, `@x402/evm`, `@x402/hono`, `@x402/fetch` (v2 protocol), facilitator at `x402-facilitator.molandak.org` |
 | Card rail | Rain sandbox (`api-dev.raincards.xyz`) — scoped virtual cards, minted per purchase |

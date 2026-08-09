@@ -16,7 +16,7 @@ import { ChainBadge } from "./components/ChainBadge.tsx";
 import { LEDGER_CONTRACT_ADDRESS } from "../lib/constants.ts";
 import type { Receipt } from "../lib/types.ts";
 
-const EXPLORER_BASE = "https://monadvision.com";
+const EXPLORER_BASE = "https://testnet.monadscan.com";
 // Pacing between auto-play steps — a courtesy delay so a live audience can
 // read each beat, not a race the UI has to win. The user can pause or
 // single-step at any point; auto-play never forces the run to completion.
@@ -166,7 +166,7 @@ export function App() {
         <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
           <div className="mx-auto flex max-w-[1440px] items-start justify-between gap-4 px-5 py-6 sm:px-6 lg:px-8">
             <div>
-              <Brand as="h1" />
+              <Brand as="h1" href={window.location.pathname} />
               <p className="mt-1.5 text-sm text-text-secondary">
                 Give an agent a budget on-chain, and it can spend it anywhere.
               </p>

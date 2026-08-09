@@ -25,7 +25,7 @@
   "vars": {
     "MONAD_RPC_URL": "https://testnet-rpc.monad.xyz",
     "MONAD_CHAIN_ID": "10143",
-    "EXPLORER_BASE": "https://monadvision.com",
+    "EXPLORER_BASE": "https://testnet.monadscan.com",
     "X402_FACILITATOR_URL": "https://x402-facilitator.molandak.org",
     "USDC_ADDRESS": "0x534b2f3A21130d7a60830c2Df862319e593943A3",
     "RAIN_BASE_URL": "https://api-dev.raincards.xyz/v1",

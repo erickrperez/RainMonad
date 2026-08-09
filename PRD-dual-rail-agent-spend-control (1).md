@@ -83,7 +83,7 @@ The agent:
 |---|---|---|
 | App | Next.js (App Router), TypeScript | One repo, one deploy; route handlers host both the x402 seller and the Rain proxy |
 | Chain | Monad testnet, chain **10143**, RPC `https://testnet-rpc.monad.xyz` | Per event one-pager |
-| Explorer | `monadvision.com` (fallback `monadscan.com`) | Receipt links |
+| Explorer | `testnet.monadscan.com` | Receipt links |
 | Contracts | Solidity ^0.8.24, Foundry | Fastest deploy loop |
 | Chain client | viem | TS-native, works cleanly with Next route handlers |
 | **Wallets** | **Privy server wallets** — `@privy-io/node` | Event-recommended wallet infra; `createX402Client` from `@privy-io/node/x402` signs server-side by wallet ID, no browser auth flow |
@@ -404,7 +404,7 @@ Set **`maxValue`** on the wrapper as a hard per-request ceiling in USDC base uni
 
 **Verify at build time:** confirm `createX402Client` resolves the Monad testnet facilitator and CAIP-2 network id correctly. Privy's published examples target Base; if the network wiring is not configurable, fall back to a Privy `signTypedData` call feeding a hand-rolled `@x402/evm` payment header. Budget 30 minutes for this check and do it during the H2–4 milestone, not on demo day.
 
-**Capture and surface the settlement tx hash.** It is the artifact that proves the on-chain leg to a judge. Link it to `https://monadvision.com/tx/<hash>` in the receipt feed.
+**Capture and surface the settlement tx hash.** It is the artifact that proves the on-chain leg to a judge. Link it to `https://testnet.monadscan.com/tx/<hash>` in the receipt feed.
 
 ### 8.3 Contract calls
 
@@ -647,7 +647,7 @@ MONAD_RPC_URL=https://testnet-rpc.monad.xyz
 MONAD_CHAIN_ID=10143
 LEDGER_CONTRACT_ADDRESS=
 LEDGER_DEPLOY_BLOCK=
-EXPLORER_BASE=https://monadvision.com
+EXPLORER_BASE=https://testnet.monadscan.com
 
 # Wallets — Privy server wallets. NO RAW PRIVATE KEYS.
 PRIVY_APP_ID=
@@ -768,7 +768,7 @@ Ordered by when they trigger. Opus 5 should build so these are switches, not rew
 3c. Does `@privy-io/node` run on the Workers runtime? See §23.9.
 3d. Does `@x402/evm` v2 run on the Workers runtime (WebCrypto-based signing, no Node built-ins)?
 4. Current `@x402/*` v2 package versions and whether `@x402/next` middleware supports the Monad facilitator directly or needs manual config.
-5. Whether `monadvision.com` or `monadscan.com` renders testnet txs more reliably — pick one and hardcode.
+5. ~~Whether `monadvision.com` or `monadscan.com` renders testnet txs more reliably — pick one and hardcode.~~ **RESOLVED:** `testnet.monadscan.com`.
 6. Exact decline reason string Rain returns for an MCC violation, so the UI can render it verbatim.
 7. Whether `@privy-io/node/x402`'s `createX402Client` accepts a custom facilitator URL and CAIP-2 network id for Monad testnet, or assumes Base.
 8. Whether Privy server wallets are available on the free/dev tier for chain 10143, and how long provisioning takes — do this before anything else on the wallet path.
@@ -785,7 +785,7 @@ Every external fact and resource in this PRD, traced to its source. **Kit** = Ra
 | Spec item | Value used | Source |
 |---|---|---|
 | Monad testnet | chain **10143**, `testnet-rpc.monad.xyz` | One-pager §01 |
-| Explorer | `monadvision.com` (alt `monadscan.com`) | One-pager §01 |
+| Explorer | `testnet.monadscan.com` (was `monadvision.com`/`monadscan.com` per one-pager §01; switched for reliable testnet tx rendering) | One-pager §01 |
 | Test USDC | `0x534b2f3A21130d7a60830c2Df862319e593943A3` | One-pager §01 |
 | Faucets | `faucet.monad.xyz` (MON), `faucet.circle.com` (USDC, Monad Testnet) | One-pager §01 |
 | x402 facilitator | `x402-facilitator.molandak.org` | One-pager §05 |
