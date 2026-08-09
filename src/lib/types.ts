@@ -127,6 +127,35 @@ export interface RunState {
    * separate turn, possibly after a human approval click) can act on it
    * without recomputing against possibly-changed catalog data mid-run. */
   pendingPlan?: Plan;
+  /** Set while execute_plan is being processed one line per Workers
+   * invocation, instead of looping through every line inside a single
+   * request — the latter chained multiple external calls (chain write +
+   * Rain call, per line) into one invocation and caused three separate
+   * live production bugs (a stale-lock race, a finalize-throw-after-
+   * settlement receipt loss, and non-idempotency against a hard platform
+   * kill mid-loop — see .ai_context/History.md 2026-08-09). Present from
+   * the first line through the last; stepRunLocked checks this before it
+   * would otherwise call the model again, since the execute_plan tool_use
+   * is persisted without its tool_result until every line is done. */
+  planExecution?: PlanExecutionState;
+}
+
+export interface PlanExecutionState {
+  /** The execute_plan tool_use id this execution will eventually pair a
+   * tool_result to — deferred, not immediate, the same pattern ask_user
+   * already uses for a pause that spans multiple Workers invocations. */
+  toolUseId: string;
+  /** Snapshotted at execution start, not re-read from pendingPlan — the
+   * pending-plan slot is cleared immediately (belt-and-suspenders against
+   * a stale-lock race duplicate-invoking execute_plan), so this is the
+   * only remaining record of which lines to run. */
+  plan: Plan;
+  /** Index of the next line to process. */
+  index: number;
+  /** One human-readable outcome string per line already processed, in
+   * order — joined into the final tool_result once index reaches
+   * plan.lines.length. */
+  outcomes: string[];
 }
 
 export interface Projection {

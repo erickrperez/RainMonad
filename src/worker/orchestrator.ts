@@ -16,7 +16,7 @@ import {
   type AgentMessage,
 } from "./agent.ts";
 import { buildPlan, formatPlanForModel } from "./catalog/planner.ts";
-import type { Intent, CategoryCap, Plan } from "../lib/types.ts";
+import type { Intent, CategoryCap, Plan, PlanExecutionState } from "../lib/types.ts";
 import { CATALOG_CATEGORIES } from "../lib/categories.ts";
 
 function mccLabel(categoryMccs: number[]): string {
@@ -31,6 +31,64 @@ function categoryKeyForMcc(mcc: number): string {
 function describeIntent(intent: Intent): string {
   if (intent.kind === "fetch_priced_data") return `Fetching ${intent.url} — ${intent.reason}`;
   return `Proposing $${(intent.amountCents / 100).toFixed(2)} at ${intent.merchantName} (MCC ${intent.mcc}) — ${intent.reason}`;
+}
+
+/** Advances an in-progress execute_plan by exactly one line (or, once every
+ * line is done, pairs the original execute_plan tool_use with its final
+ * combined result) — the one-external-call-per-invocation replacement for
+ * the old all-lines-in-one-request loop. Called from stepRunLocked before
+ * any other branch, whenever runState.planExecution is set. */
+async function continuePlanExecution(
+  room: ReturnType<Env["LEDGER_ROOM"]["getByName"]>,
+  stepIndex: number,
+  exec: PlanExecutionState,
+  routerDeps: RouterDeps,
+): Promise<StepResult> {
+  const line = exec.plan.lines[exec.index];
+
+  if (!line) {
+    const toolResultText = `Plan executed:\n${exec.outcomes.join("\n")}`;
+    await room.appendAgentMessage(toolResultMessage(exec.toolUseId, toolResultText));
+    await room.clearPlanExecution();
+    await room.advanceStep();
+    await room.resetStepFailures();
+    return { finished: false, stepIndex: stepIndex + 1, awaitingUserInput: false };
+  }
+
+  // A hard Workers platform kill mid-execution (found live: the request
+  // handling a prior execute_plan call was terminated between lines, with
+  // no chance for JS to run — not something a try/catch can ever
+  // intercept) can leave this category's card already "used" from a real,
+  // completed purchase, with the cursor's outcome never recorded for it.
+  // The retried invocation must recognize that and report the true prior
+  // outcome instead of attempting (and potentially double-charging, or
+  // wasting a call on a decline the chain catches) the same line again.
+  const priorCard = await room.getMintedCardStatus(line.mcc);
+  let outcome: string;
+  if (priorCard && priorCard.status === "used") {
+    outcome = `${line.categoryKey}: already processed in an earlier attempt (card already used) — not repeating it`;
+  } else {
+    await room.renewStep();
+    try {
+      await routeIntent(routerDeps, {
+        kind: "purchase",
+        merchantName: line.itemName,
+        mcc: line.mcc,
+        amountCents: line.priceCents,
+        reason: `From the approved plan (${line.categoryKey})`,
+      });
+      const afterProjection = await room.getProjection();
+      const lastReceipt = afterProjection?.receipts.at(-1);
+      outcome = `${line.categoryKey}: ${lastReceipt ? `${lastReceipt.outcome} (${lastReceipt.detail})` : "no receipt"}`;
+    } catch (err) {
+      outcome = `${line.categoryKey}: error (${err instanceof Error ? err.message : "request failed"})`;
+    }
+  }
+
+  await room.recordPlanExecutionOutcome(outcome);
+  await room.advanceStep();
+  await room.resetStepFailures();
+  return { finished: false, stepIndex: stepIndex + 1, awaitingUserInput: false };
 }
 
 export async function startRun(
@@ -272,6 +330,22 @@ async function stepRunLocked(
     markCardUsed: (cardId) => room.markCardUsed(cardId),
   };
 
+  // A plan execution in progress takes priority over everything below,
+  // including the turn-limit gate — once execute_plan's tool_use has been
+  // persisted (see the execute_plan branch further down), it MUST
+  // eventually get a paired tool_result or the message history breaks
+  // permanently (see agent.ts's disable_parallel_tool_use comment for what
+  // an unpaired tool_use does to every future Anthropic call). Each call
+  // here advances at most one plan line — the one-external-call-per-
+  // invocation principle (PRD §23.4) this whole fix restores, after the
+  // original all-lines-in-one-request execute_plan caused three separate
+  // live production bugs (a stale-lock race, a finalize-throw-after-
+  // settlement receipt loss, and non-idempotency against a hard platform
+  // kill mid-loop — see .ai_context/History.md 2026-08-09).
+  if (runState.planExecution) {
+    return await continuePlanExecution(room, runState.stepIndex, runState.planExecution, routerDeps);
+  }
+
   if (runState.stepIndex >= MAX_AGENT_TURNS) {
     await room.markFinished("Stopped after reaching the turn limit.");
     return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
@@ -386,67 +460,35 @@ async function stepRunLocked(
     await room.appendTranscript("assistant", "Executing the approved plan.");
     await room.renewStep();
 
+    if (!plan || plan.lines.length === 0) {
+      await room.appendAgentMessage(result.assistantMessage);
+      await room.appendAgentMessage(
+        toolResultMessage(result.toolUseId, "No plan to execute — call propose_plan first."),
+      );
+      await room.advanceStep();
+      await room.resetStepFailures();
+      return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
+    }
+
     // Clear the pending plan up front, before executing any line — not
     // after. A stale-lock steal (tryAcquireStep's 25s recovery window,
     // meant for a genuinely dead request) can otherwise race a second
     // execute_plan against a still-running first one; clearing first means
     // the second invocation sees "no plan" immediately instead of
-    // re-running the same lines. This is belt-and-suspenders: the loop
-    // below also renews the lock before each line so a multi-category plan
-    // doesn't outlast the stale-lock window and invite the race at all
-    // (found live: a 2-category production run's execute_plan took long
-    // enough that a retried /step call stole the lock mid-loop and fired a
-    // second execute_plan; the chain's own per-category cap happened to
-    // reject the resulting duplicate dining charge, but that's the
-    // contract's defense-in-depth catching an orchestration bug, not a
-    // substitute for fixing it).
-    if (plan) await room.clearPendingPlan();
+    // re-running the same lines.
+    await room.clearPendingPlan();
 
-    let toolResultText: string;
-    if (!plan || plan.lines.length === 0) {
-      toolResultText = "No plan to execute — call propose_plan first.";
-    } else {
-      const outcomes: string[] = [];
-      for (const line of plan.lines) {
-        // A hard Workers platform kill mid-loop (found live: the request
-        // handling a prior execute_plan call was terminated between lines,
-        // with no chance for JS to run — not something a try/catch can
-        // ever intercept, the same class of failure ledger-room.ts's own
-        // stale-lock comments already describe for the live-agent step)
-        // leaves this category's card already "used" from a real,
-        // completed purchase, with the model never having seen that
-        // outcome. Since the model then reasonably calls execute_plan
-        // again against a fresh plan for the same categories, re-running
-        // routeIntent for an already-used card would either double-charge
-        // (if headroom allowed it) or waste a call on a decline the chain
-        // catches — check first and report the true prior outcome instead.
-        const priorCard = await room.getMintedCardStatus(line.mcc);
-        if (priorCard && priorCard.status === "used") {
-          outcomes.push(`${line.categoryKey}: already processed in an earlier attempt (card already used) — not repeating it`);
-          continue;
-        }
-
-        await room.renewStep();
-        try {
-          await routeIntent(routerDeps, {
-            kind: "purchase",
-            merchantName: line.itemName,
-            mcc: line.mcc,
-            amountCents: line.priceCents,
-            reason: `From the approved plan (${line.categoryKey})`,
-          });
-          const afterProjection = await room.getProjection();
-          const lastReceipt = afterProjection?.receipts.at(-1);
-          outcomes.push(`${line.categoryKey}: ${lastReceipt ? `${lastReceipt.outcome} (${lastReceipt.detail})` : "no receipt"}`);
-        } catch (err) {
-          outcomes.push(`${line.categoryKey}: error (${err instanceof Error ? err.message : "request failed"})`);
-        }
-      }
-      toolResultText = `Plan executed:\n${outcomes.join("\n")}`;
-    }
-
+    // The execute_plan tool_use is persisted now, without its tool_result —
+    // the same deferred-pairing pattern ask_user already uses (see its own
+    // branch above) for a pause that spans multiple Workers invocations.
+    // Safe because the planExecution check above unconditionally
+    // intercepts every subsequent /step call before it can reach the
+    // real-agent branch that would otherwise call Anthropic against this
+    // still-unpaired history. Execution itself proceeds one line per
+    // subsequent /step call (continuePlanExecution below), not in a loop
+    // inside this request.
     await room.appendAgentMessage(result.assistantMessage);
-    await room.appendAgentMessage(toolResultMessage(result.toolUseId, toolResultText));
+    await room.startPlanExecution(result.toolUseId, plan);
     await room.advanceStep();
     await room.resetStepFailures();
     return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };

@@ -198,8 +198,8 @@ async function main() {
     amountCents: 3500,
     reason: "over dining's category cap",
   });
-  const categoryDeclined = receipts.slice(beforeCategoryDecline).find((r) => r.detail === "budget_exceeded" && r.mcc === 5812);
-  if (!categoryDeclined) throw new Error("expected a category-cap budget_exceeded decline for the $35 dining request");
+  const categoryDeclined = receipts.slice(beforeCategoryDecline).find((r) => r.detail === "category_budget_exceeded" && r.mcc === 5812);
+  if (!categoryDeclined) throw new Error("expected a category_budget_exceeded decline for the $35 dining request");
   if (cardState.get(5812)?.used) throw new Error("dining card must stay unused after a failed reserve() — nothing was spent");
   console.log("  ✓ declined by the chain's per-category cap, not the (much larger) aggregate — dining card still unused");
 

@@ -166,6 +166,28 @@ export async function routeIntent(deps: RouterDeps, intent: Intent): Promise<voi
 
 type Policy = Awaited<ReturnType<PolicyLedgerClient["getPolicy"]>>;
 
+/** Classifies why reserve() reverted/failed into a receipt-visible detail
+ * string, from viem's error message (the same string-matching approach
+ * already established for ReservationNotActive's retry check, see
+ * runCardLifecycle below). Every reserve() catch block used to hardcode
+ * "budget_exceeded" regardless of cause — harmless for the common case
+ * (an actual aggregate BudgetExceeded revert) but actively misleading for
+ * the others: a category's own cap (CategoryBudgetExceeded) reads as if
+ * the whole task were out of money rather than just that one category
+ * (relevant now that a multi-category plan should keep trying other
+ * categories after one declines), and a genuine RPC/network failure reads
+ * as a real on-chain decline when nothing was actually evaluated on chain
+ * at all. Matches PolicyLedger.sol's actual revert names 1:1. */
+function classifyReserveError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes("CategoryBudgetExceeded")) return "category_budget_exceeded";
+  if (message.includes("BudgetExceeded")) return "budget_exceeded";
+  if (message.includes("PolicyExpired")) return "policy_expired";
+  if (message.includes("PolicyNotFound")) return "policy_not_found";
+  if (message.includes("NotOperator")) return "not_operator";
+  return `reserve_failed: ${message.slice(0, 200)}`;
+}
+
 async function handlePurchase(
   deps: RouterDeps,
   intent: Extract<Intent, { kind: "purchase" }>,
@@ -224,7 +246,7 @@ async function runCardLifecycle(
       payeeLabel: intent.merchantName,
       mcc: intent.mcc,
       spentToDate: Number(policy.spentCents),
-      detail: "budget_exceeded",
+      detail: classifyReserveError(err),
     });
     return;
   }
@@ -435,16 +457,35 @@ async function handleFetchPricedData(
 
   if (probe.status !== 402) {
     // Free resource: still receipt it on-chain, at zero value, for an
-    // unbroken audit trail (PRD §9).
-    const reserved = await deps.ledger.reserve({
-      taskId: deps.taskId,
-      amountCents: 0n,
-      mcc: 0,
-      payeeLabel: new URL(url).host,
-    });
+    // unbroken audit trail (PRD §9). A reserve() revert here is a genuine
+    // edge case (e.g. the aggregate budget already exhausted by a
+    // concurrent purchase even for a zero-amount reservation) — receipted
+    // as a decline rather than left to propagate uncaught, same as every
+    // other reserve() call site.
+    let reservationId: bigint;
+    try {
+      const reserved = await deps.ledger.reserve({
+        taskId: deps.taskId,
+        amountCents: 0n,
+        mcc: 0,
+        payeeLabel: new URL(url).host,
+      });
+      reservationId = reserved.reservationId;
+    } catch (err) {
+      await deps.onReceipt({
+        rail: "X402",
+        outcome: "DECLINED",
+        amountCents: 0,
+        payeeLabel: new URL(url).host,
+        mcc: 0,
+        spentToDate: Number(policy.spentCents),
+        detail: classifyReserveError(err),
+      });
+      return;
+    }
     const { txHash } = await deps.ledger.finalize({
       taskId: deps.taskId,
-      reservationId: reserved.reservationId,
+      reservationId,
       outcome: "SETTLED",
       finalAmountCents: 0n,
       detail: "free",
@@ -475,7 +516,7 @@ async function handleFetchPricedData(
       payeeLabel: new URL(url).host,
     });
     reservationId = reserved.reservationId;
-  } catch {
+  } catch (err) {
     await deps.onReceipt({
       rail: "X402",
       outcome: "DECLINED",
@@ -483,7 +524,7 @@ async function handleFetchPricedData(
       payeeLabel: new URL(url).host,
       mcc: 0,
       spentToDate: Number(policy.spentCents),
-      detail: "budget_exceeded",
+      detail: classifyReserveError(err),
     });
     return;
   }

@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
-import type { Receipt, Projection, TranscriptEntry, RunState, MintedCard } from "../../lib/types.ts";
+import type { Receipt, Projection, TranscriptEntry, RunState, MintedCard, Plan } from "../../lib/types.ts";
 import { PolicyLedgerClient } from "../chain/ledger.ts";
 
 /**
@@ -99,7 +99,11 @@ export class LedgerRoom extends DurableObject<Env> {
           approval_mode INTEGER NOT NULL DEFAULT 1,
           awaiting_user_input INTEGER NOT NULL DEFAULT 0,
           pending_ask_user_tool_id TEXT,
-          pending_plan_json TEXT
+          pending_plan_json TEXT,
+          plan_exec_tool_use_id TEXT,
+          plan_exec_plan_json TEXT,
+          plan_exec_index INTEGER NOT NULL DEFAULT 0,
+          plan_exec_outcomes_json TEXT
         )
       `);
 
@@ -129,6 +133,13 @@ export class LedgerRoom extends DurableObject<Env> {
         "ALTER TABLE run_state ADD COLUMN pending_ask_user_tool_id TEXT",
         "ALTER TABLE run_state ADD COLUMN pending_plan_json TEXT",
         "ALTER TABLE transcript ADD COLUMN tone TEXT NOT NULL DEFAULT 'hostile'",
+        // One-plan-line-per-invocation execution cursor (replaces the
+        // original all-lines-in-one-request execute_plan loop) — see
+        // PlanExecutionState's doc comment in lib/types.ts for why.
+        "ALTER TABLE run_state ADD COLUMN plan_exec_tool_use_id TEXT",
+        "ALTER TABLE run_state ADD COLUMN plan_exec_plan_json TEXT",
+        "ALTER TABLE run_state ADD COLUMN plan_exec_index INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE run_state ADD COLUMN plan_exec_outcomes_json TEXT",
       ];
       for (const migration of migrations) {
         try {
@@ -320,6 +331,64 @@ export class LedgerRoom extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE run_state SET pending_plan_json = NULL WHERE id = 0");
   }
 
+  // --- Plan execution cursor (one line per Workers invocation) ---
+
+  /** Begins processing an approved plan one line per subsequent /step call
+   * — see PlanExecutionState's doc comment in lib/types.ts. Snapshots the
+   * plan into its own column rather than relying on pending_plan_json,
+   * which the caller clears around the same time. */
+  async startPlanExecution(toolUseId: string, plan: Plan): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET plan_exec_tool_use_id = ?, plan_exec_plan_json = ?, plan_exec_index = 0, plan_exec_outcomes_json = '[]' WHERE id = 0",
+      toolUseId,
+      JSON.stringify(plan),
+    );
+    await this.broadcast();
+  }
+
+  getPlanExecutionState(): { toolUseId: string; plan: Plan; index: number; outcomes: string[] } | null {
+    const row = this.ctx.storage.sql
+      .exec<{
+        plan_exec_tool_use_id: string | null;
+        plan_exec_plan_json: string | null;
+        plan_exec_index: number;
+        plan_exec_outcomes_json: string | null;
+      }>(
+        "SELECT plan_exec_tool_use_id, plan_exec_plan_json, plan_exec_index, plan_exec_outcomes_json FROM run_state WHERE id = 0",
+      )
+      .toArray()[0];
+    if (!row?.plan_exec_tool_use_id || !row.plan_exec_plan_json) return null;
+    return {
+      toolUseId: row.plan_exec_tool_use_id,
+      plan: JSON.parse(row.plan_exec_plan_json),
+      index: row.plan_exec_index,
+      outcomes: row.plan_exec_outcomes_json ? JSON.parse(row.plan_exec_outcomes_json) : [],
+    };
+  }
+
+  /** Records one line's outcome and advances the cursor by exactly one —
+   * called once per Workers invocation, never in a loop, so a hard
+   * platform kill between two lines can lose at most the in-flight line's
+   * own outcome text. The underlying purchase itself stays safe either
+   * way: the retried invocation re-checks getMintedCardStatus before
+   * attempting the same line again. */
+  async recordPlanExecutionOutcome(outcome: string): Promise<void> {
+    const state = this.getPlanExecutionState();
+    const outcomes = [...(state?.outcomes ?? []), outcome];
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET plan_exec_index = plan_exec_index + 1, plan_exec_outcomes_json = ? WHERE id = 0",
+      JSON.stringify(outcomes),
+    );
+    await this.broadcast();
+  }
+
+  async clearPlanExecution(): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET plan_exec_tool_use_id = NULL, plan_exec_plan_json = NULL, plan_exec_index = 0, plan_exec_outcomes_json = NULL WHERE id = 0",
+    );
+    await this.broadcast();
+  }
+
   async getAgentMessages(): Promise<unknown[]> {
     return this.ctx.storage.sql
       .exec<{ content_json: string }>("SELECT content_json FROM agent_messages ORDER BY seq ASC")
@@ -472,6 +541,7 @@ export class LedgerRoom extends DurableObject<Env> {
       awaitingUserInput: row.awaiting_user_input === 1,
       pendingAskUserToolId: row.pending_ask_user_tool_id ?? undefined,
       pendingPlan: row.pending_plan_json ? JSON.parse(row.pending_plan_json) : undefined,
+      planExecution: this.getPlanExecutionState() ?? undefined,
     };
   }
 
