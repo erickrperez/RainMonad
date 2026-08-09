@@ -386,12 +386,29 @@ async function stepRunLocked(
     await room.appendTranscript("assistant", "Executing the approved plan.");
     await room.renewStep();
 
+    // Clear the pending plan up front, before executing any line — not
+    // after. A stale-lock steal (tryAcquireStep's 25s recovery window,
+    // meant for a genuinely dead request) can otherwise race a second
+    // execute_plan against a still-running first one; clearing first means
+    // the second invocation sees "no plan" immediately instead of
+    // re-running the same lines. This is belt-and-suspenders: the loop
+    // below also renews the lock before each line so a multi-category plan
+    // doesn't outlast the stale-lock window and invite the race at all
+    // (found live: a 2-category production run's execute_plan took long
+    // enough that a retried /step call stole the lock mid-loop and fired a
+    // second execute_plan; the chain's own per-category cap happened to
+    // reject the resulting duplicate dining charge, but that's the
+    // contract's defense-in-depth catching an orchestration bug, not a
+    // substitute for fixing it).
+    if (plan) await room.clearPendingPlan();
+
     let toolResultText: string;
     if (!plan || plan.lines.length === 0) {
       toolResultText = "No plan to execute — call propose_plan first.";
     } else {
       const outcomes: string[] = [];
       for (const line of plan.lines) {
+        await room.renewStep();
         try {
           await routeIntent(routerDeps, {
             kind: "purchase",
@@ -408,7 +425,6 @@ async function stepRunLocked(
         }
       }
       toolResultText = `Plan executed:\n${outcomes.join("\n")}`;
-      await room.clearPendingPlan();
     }
 
     await room.appendAgentMessage(result.assistantMessage);
