@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { CATALOG_CATEGORIES } from "../../lib/categories.ts";
 import { MAX_BUDGET_CENTS, TASK_DESCRIPTION_MAX_LENGTH } from "../../lib/constants.ts";
 import type { CategoryCap } from "../../lib/types.ts";
@@ -50,13 +50,6 @@ export function RunSetup({ onRun, submitting }: Props) {
   const [approvalMode, setApprovalMode] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
-  const {
-    supported: speechSupported,
-    listening: listeningForTask,
-    start: startListeningForTask,
-    stop: stopListeningForTask,
-  } = useSpeechInput(setTaskDescription);
-  useHoldToTalk(speechSupported, startListeningForTask, stopListeningForTask);
 
   const budgetCents = Math.round(Number(budgetDollars) * 100);
   const budgetValid = Number.isFinite(budgetCents) && budgetCents > 0 && budgetCents <= MAX_BUDGET_CENTS;
@@ -105,17 +98,49 @@ export function RunSetup({ onRun, submitting }: Props) {
     setCustomMcc("");
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  // Takes an override so the spacebar-dictation path below can submit the
+  // exact just-finished transcript directly, not whatever `taskDescription`
+  // state happens to be at that instant — see useSpeechInput's onEnd doc
+  // comment for why state can lag behind the real final transcript here.
+  const submitRun = (taskOverride?: string) => {
     if (!budgetValid || !categoryCapsValid) return;
     onRun({
-      taskDescription: taskDescription.trim() || DEFAULT_TASK,
+      taskDescription: (taskOverride ?? taskDescription).trim() || DEFAULT_TASK,
       budgetCents,
       categoryCaps: selected.map((s) => ({ mcc: s.mcc, capCents: capCentsFor(s) })),
       expiresInSeconds,
       approvalMode,
     });
   };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    submitRun();
+  };
+
+  // Dictating the task by holding Space is "fully aggressive": releasing
+  // it submits the whole run immediately with whatever budget/category/
+  // approval settings are currently set, no extra click — a deliberate
+  // choice (not the safer default) since committing the policy on-chain is
+  // a real, irreversible transaction. A manual mic-button click still only
+  // fills the field, leaving review to a normal click on the submit button
+  // below, same as typing.
+  const startedViaSpacebarRef = useRef(false);
+  const {
+    supported: speechSupported,
+    listening: listeningForTask,
+    start: startListeningForTaskRaw,
+    stop: stopListeningForTask,
+  } = useSpeechInput(setTaskDescription, (finalTranscript) => {
+    if (!startedViaSpacebarRef.current) return;
+    startedViaSpacebarRef.current = false;
+    submitRun(finalTranscript);
+  });
+  const startListeningForTask = (viaSpacebar: boolean) => {
+    startedViaSpacebarRef.current = viaSpacebar;
+    startListeningForTaskRaw();
+  };
+  useHoldToTalk(speechSupported, () => startListeningForTask(true), stopListeningForTask);
 
   return (
     <form className="panel flex flex-col gap-6 p-6 sm:p-7" onSubmit={handleSubmit}>
@@ -135,13 +160,14 @@ export function RunSetup({ onRun, submitting }: Props) {
           <MicButton
             supported={speechSupported}
             listening={listeningForTask}
-            onClick={() => (listeningForTask ? stopListeningForTask() : startListeningForTask())}
+            onClick={() => (listeningForTask ? stopListeningForTask() : startListeningForTask(false))}
           />
         </div>
         {speechSupported && (
           <p className="text-[11px] text-text-tertiary">
-            Click the mic, or hold <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when
-            not typing in the field above) to talk instead of type.
+            Click the mic to dictate, or hold{" "}
+            <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when not typing in the
+            field above) to talk — releasing it commits the policy and starts the run immediately, no click needed.
           </p>
         )}
       </label>

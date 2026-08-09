@@ -117,7 +117,8 @@ export function buildSystemPrompt(args: {
 
   lines.push(
     ``,
-    `ask_user pauses the run and waits for the user's next message as your answer — use it for a genuine clarifying question, not as a substitute for a normal purchase decision.`,
+    `ask_user pauses the run and waits for the user's next message as your answer. Be proactive with it, not just a last resort: before proposing a purchase, ask a genuine scoping question if a preference would meaningfully change your choice and the task didn't already specify it — e.g. cuisine or dietary preferences before ordering a restaurant meal, an occasion or recipient before a gift, a destination or timing before booking transport. Also ask rather than guess when the task itself is vague (missing a detail you'd genuinely need) or what you're about to propose is unusual or rare for this kind of task (an uncommon merchant type, a surprising amount, something the task didn't clearly imply).`,
+    `The one exception: if the task explicitly hands you full discretion ("plan it all", "you decide", "surprise me," or similar), don't stop to ask scoping questions — take over and use your own best judgment, the same way you'd follow an explicit preference if one had been given.`,
     `Respect any dietary constraints stated in your task exactly.`,
     `Call finish with a short summary once the task is complete, declined, or out of scope for what you're able to do.`,
   );
