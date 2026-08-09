@@ -18,7 +18,25 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return res.json();
 }
 
+/** Null (never throws) on any failure — /api/speak is a voice-quality
+ * enhancement, not a required capability, so callers fall back to the
+ * browser's own speechSynthesis rather than handle an error here. */
+async function speak(text: string): Promise<Blob | null> {
+  try {
+    const res = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
 export const api = {
+  speak,
   startRun: (args: StartRunArgs) => post<{ taskId: string }>("/api/run", args),
   stepRun: (taskId: string) =>
     post<{ finished: boolean; stepIndex: number; awaitingUserInput: boolean }>(`/api/run/${taskId}/step`, {}),

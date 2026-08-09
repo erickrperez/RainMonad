@@ -9,6 +9,7 @@ import { startRun, stepRun, injectMessage, runRefund, approvePlan } from "./orch
 import { validateRunBody, validateInjectBody, validateRefundBody } from "./validation.ts";
 import { refreshAllCategories } from "./catalog/refresh.ts";
 import { isCategoryKey } from "../lib/categories.ts";
+import { synthesizeSpeech } from "./tts.ts";
 
 export { LedgerRoom } from "./durable-objects/ledger-room.ts";
 export { CatalogStore } from "./catalog/store.ts";
@@ -139,6 +140,20 @@ app.post("/api/refund", async (c) => {
     amountCents: validated.value.amountCents,
   });
   return c.json(result, result.ok ? 200 : 400);
+});
+
+// POST /api/speak — text -> ElevenLabs audio, proxied so the API key stays
+// server-side. Returns 502 (not a thrown error) when synthesis is
+// unavailable/fails; the client falls back to browser speechSynthesis.
+app.post("/api/speak", async (c) => {
+  const raw = await c.req.json().catch(() => ({}) as { text?: unknown });
+  const text = typeof raw.text === "string" ? raw.text : "";
+  if (!text.trim()) return c.json({ error: "text is required" }, 400);
+  if (text.length > 2000) return c.json({ error: "text too long" }, 400);
+
+  const audio = await synthesizeSpeech(c.env, text);
+  if (!audio) return c.json({ error: "speech synthesis unavailable" }, 502);
+  return new Response(audio, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
 });
 
 export default app;

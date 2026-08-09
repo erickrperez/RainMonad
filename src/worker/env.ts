@@ -38,4 +38,7 @@ export interface Env {
   ANTHROPIC_API_KEY: string;
   APIFY_API_KEY: string;
   TICKETMASTER_API_KEY: string;
+  // Optional — /api/speak falls back to no-audio (client uses browser
+  // speechSynthesis instead) when this isn't set.
+  ELEVENLABS_API_KEY?: string;
 }
