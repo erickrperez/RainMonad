@@ -408,6 +408,24 @@ async function stepRunLocked(
     } else {
       const outcomes: string[] = [];
       for (const line of plan.lines) {
+        // A hard Workers platform kill mid-loop (found live: the request
+        // handling a prior execute_plan call was terminated between lines,
+        // with no chance for JS to run — not something a try/catch can
+        // ever intercept, the same class of failure ledger-room.ts's own
+        // stale-lock comments already describe for the live-agent step)
+        // leaves this category's card already "used" from a real,
+        // completed purchase, with the model never having seen that
+        // outcome. Since the model then reasonably calls execute_plan
+        // again against a fresh plan for the same categories, re-running
+        // routeIntent for an already-used card would either double-charge
+        // (if headroom allowed it) or waste a call on a decline the chain
+        // catches — check first and report the true prior outcome instead.
+        const priorCard = await room.getMintedCardStatus(line.mcc);
+        if (priorCard && priorCard.status === "used") {
+          outcomes.push(`${line.categoryKey}: already processed in an earlier attempt (card already used) — not repeating it`);
+          continue;
+        }
+
         await room.renewStep();
         try {
           await routeIntent(routerDeps, {

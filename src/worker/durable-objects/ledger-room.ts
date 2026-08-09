@@ -221,6 +221,19 @@ export class LedgerRoom extends DurableObject<Env> {
     await this.broadcast();
   }
 
+  /** The minted card for this MCC regardless of status — unlike
+   * getUnusedMintedCard, this also returns an already-used card. Lets a
+   * caller distinguish "already processed" from "never had a card" before
+   * re-attempting a purchase, which matters for execute_plan recovering
+   * from a killed prior attempt (see orchestrator.ts). */
+  getMintedCardStatus(mcc: number): { status: "unused" | "used" } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ status: string }>("SELECT status FROM minted_cards WHERE mcc = ? LIMIT 1", mcc)
+      .toArray()[0];
+    if (!row) return null;
+    return { status: row.status as "unused" | "used" };
+  }
+
   async addReceipt(receipt: Omit<Receipt, "seq" | "createdAt">): Promise<void> {
     const next = this.ctx.storage.sql
       .exec<{ n: number }>("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM receipts")
