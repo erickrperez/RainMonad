@@ -108,14 +108,21 @@ export interface RunState {
   finished: boolean;
   summary?: string;
   hasPendingInjection: boolean;
-  /** Per-run toggle (findings doc R6): ON makes propose_plan wait for
-   * explicit user approval before execute_plan may run; OFF lets the model
-   * proceed straight to execute_plan on its own next turn. */
+  /** Per-run toggle (findings doc R6): ON makes any real money-moving
+   * proposal wait for explicit user approval before it executes — both a
+   * multi-category propose_plan (before execute_plan may run) and a
+   * direct propose_purchase (a single-category run typically never calls
+   * propose_plan at all, so gating only the plan path would silently make
+   * this toggle a no-op whenever the model takes the direct-purchase
+   * route — found live: a single-category run settled immediately despite
+   * approvalMode being on). OFF lets the model proceed straight to
+   * executing either kind of proposal on its own next turn. */
   approvalMode: boolean;
-  /** True when the run is paused waiting for a human — either an
-   * unanswered ask_user question, or an approval-gated plan awaiting the
-   * "approve" action. While true, stepRun no-ops rather than calling the
-   * model again (the message history would be incomplete/premature). */
+  /** True when the run is paused waiting for a human — an unanswered
+   * ask_user question, an approval-gated plan, or an approval-gated single
+   * purchase, all awaiting the "approve" action. While true, stepRun
+   * no-ops rather than calling the model again (the message history would
+   * be incomplete/premature). */
   awaitingUserInput: boolean;
   /** Set only while awaitingUserInput is true because of ask_user
    * specifically (not a plan-approval pause) — the next chat message must
@@ -138,6 +145,21 @@ export interface RunState {
    * would otherwise call the model again, since the execute_plan tool_use
    * is persisted without its tool_result until every line is done. */
   planExecution?: PlanExecutionState;
+  /** Set while a direct propose_purchase proposal is paused on the
+   * approval gate — the intent is already fully specified from the
+   * model's tool call, so approving executes exactly that on the next
+   * step rather than re-engaging the model (which could otherwise
+   * reconsider and propose something different from what the user
+   * actually saw and approved). Mutually exclusive with planExecution:
+   * a run only ever has one or the other pending at a time. */
+  pendingPurchase?: PendingPurchase;
+}
+
+export interface PendingPurchase {
+  /** The propose_purchase tool_use id this will eventually pair a
+   * tool_result to, once approved and executed. */
+  toolUseId: string;
+  intent: Intent;
 }
 
 export interface PlanExecutionState {

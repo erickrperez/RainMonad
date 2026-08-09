@@ -2,15 +2,28 @@ import { useEffect, useState } from "react";
 import { formatCountdown, truncateHash } from "../../lib/format.ts";
 import { Brand } from "./Brand.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
+import { SpeechOutputToggle } from "./SpeechOutputToggle.tsx";
 import type { Policy } from "../../lib/types.ts";
 
 interface Props {
   policy: Policy;
   explorerBase: string;
   connected: boolean;
+  speechSupported: boolean;
+  speechEnabled: boolean;
+  speaking: boolean;
+  onToggleSpeech: () => void;
 }
 
-export function PolicyHeader({ policy, explorerBase, connected }: Props) {
+export function PolicyHeader({
+  policy,
+  explorerBase,
+  connected,
+  speechSupported,
+  speechEnabled,
+  speaking,
+  onToggleSpeech,
+}: Props) {
   const [, forceTick] = useState(0);
   useEffect(() => {
     const id = setInterval(() => forceTick((n) => n + 1), 1000);
@@ -59,6 +72,12 @@ export function PolicyHeader({ policy, explorerBase, connected }: Props) {
           >
             expires {countdown}
           </span>
+          <SpeechOutputToggle
+            supported={speechSupported}
+            enabled={speechEnabled}
+            speaking={speaking}
+            onToggle={onToggleSpeech}
+          />
           <ThemeToggle />
         </div>
       </div>

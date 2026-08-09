@@ -103,7 +103,9 @@ export class LedgerRoom extends DurableObject<Env> {
           plan_exec_tool_use_id TEXT,
           plan_exec_plan_json TEXT,
           plan_exec_index INTEGER NOT NULL DEFAULT 0,
-          plan_exec_outcomes_json TEXT
+          plan_exec_outcomes_json TEXT,
+          pending_purchase_tool_use_id TEXT,
+          pending_purchase_intent_json TEXT
         )
       `);
 
@@ -140,6 +142,11 @@ export class LedgerRoom extends DurableObject<Env> {
         "ALTER TABLE run_state ADD COLUMN plan_exec_plan_json TEXT",
         "ALTER TABLE run_state ADD COLUMN plan_exec_index INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE run_state ADD COLUMN plan_exec_outcomes_json TEXT",
+        // approvalMode gating a direct propose_purchase, not just a
+        // propose_plan/execute_plan pair — see PendingPurchase's doc
+        // comment in lib/types.ts for why this was needed.
+        "ALTER TABLE run_state ADD COLUMN pending_purchase_tool_use_id TEXT",
+        "ALTER TABLE run_state ADD COLUMN pending_purchase_intent_json TEXT",
       ];
       for (const migration of migrations) {
         try {
@@ -389,6 +396,38 @@ export class LedgerRoom extends DurableObject<Env> {
     await this.broadcast();
   }
 
+  // --- Approval gate for a direct propose_purchase (not just a plan) ---
+
+  /** Pauses on a single-purchase approval gate — the intent is already
+   * fully specified from the model's tool call, so approving executes
+   * exactly this, on the next step (see resolvePendingPurchase in
+   * orchestrator.ts), not a fresh model turn. */
+  async setPendingPurchase(toolUseId: string, intent: unknown): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET pending_purchase_tool_use_id = ?, pending_purchase_intent_json = ? WHERE id = 0",
+      toolUseId,
+      JSON.stringify(intent),
+    );
+    await this.broadcast();
+  }
+
+  getPendingPurchase(): { toolUseId: string; intent: unknown } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ pending_purchase_tool_use_id: string | null; pending_purchase_intent_json: string | null }>(
+        "SELECT pending_purchase_tool_use_id, pending_purchase_intent_json FROM run_state WHERE id = 0",
+      )
+      .toArray()[0];
+    if (!row?.pending_purchase_tool_use_id || !row.pending_purchase_intent_json) return null;
+    return { toolUseId: row.pending_purchase_tool_use_id, intent: JSON.parse(row.pending_purchase_intent_json) };
+  }
+
+  async clearPendingPurchase(): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET pending_purchase_tool_use_id = NULL, pending_purchase_intent_json = NULL WHERE id = 0",
+    );
+    await this.broadcast();
+  }
+
   async getAgentMessages(): Promise<unknown[]> {
     return this.ctx.storage.sql
       .exec<{ content_json: string }>("SELECT content_json FROM agent_messages ORDER BY seq ASC")
@@ -542,6 +581,7 @@ export class LedgerRoom extends DurableObject<Env> {
       pendingAskUserToolId: row.pending_ask_user_tool_id ?? undefined,
       pendingPlan: row.pending_plan_json ? JSON.parse(row.pending_plan_json) : undefined,
       planExecution: this.getPlanExecutionState() ?? undefined,
+      pendingPurchase: (this.getPendingPurchase() as RunState["pendingPurchase"]) ?? undefined,
     };
   }
 

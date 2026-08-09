@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { useProjection } from "./hooks/useProjection.ts";
+import { useSpeechOutput } from "./hooks/useSpeechOutput.ts";
 import { PolicyHeader } from "./components/PolicyHeader.tsx";
 import { BudgetMeter } from "./components/BudgetMeter.tsx";
 import { ReceiptFeed } from "./components/ReceiptFeed.tsx";
@@ -32,6 +33,7 @@ export function App() {
   const [autoPlaying, setAutoPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { projection, connected } = useProjection(taskId);
+  const speech = useSpeechOutput(projection?.transcript ?? []);
 
   const finished = projection?.runState?.finished ?? false;
   const stepIndex = projection?.runState?.stepIndex ?? 0;
@@ -146,7 +148,15 @@ export function App() {
   return (
     <main className="min-h-screen bg-ink pb-56 sm:pb-44 lg:pb-40">
       {projection ? (
-        <PolicyHeader policy={projection.policy} explorerBase={EXPLORER_BASE} connected={connected} />
+        <PolicyHeader
+          policy={projection.policy}
+          explorerBase={EXPLORER_BASE}
+          connected={connected}
+          speechSupported={speech.supported}
+          speechEnabled={speech.enabled}
+          speaking={speech.speaking}
+          onToggleSpeech={speech.toggle}
+        />
       ) : (
         <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
           <div className="mx-auto flex max-w-[1440px] items-start justify-between gap-4 px-5 py-6 sm:px-6 lg:px-8">
@@ -184,6 +194,7 @@ export function App() {
               receipts={projection?.receipts ?? []}
               mintedCards={projection?.mintedCards ?? []}
               categoryMccs={projection?.policy.categoryMccs ?? []}
+              categoryCaps={projection?.policy.categoryCaps ?? []}
             />
             <ReceiptFeed
               receipts={projection?.receipts ?? []}

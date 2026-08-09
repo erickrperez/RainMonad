@@ -91,6 +91,38 @@ async function continuePlanExecution(
   return { finished: false, stepIndex: stepIndex + 1, awaitingUserInput: false };
 }
 
+/** Executes a propose_purchase intent that was paused on the approval
+ * gate and has since been approved (see approvePlan above) — runs the
+ * exact intent the model proposed, pairs its tool_result, and clears the
+ * pending state. Called from stepRunLocked before any other branch,
+ * whenever runState.pendingPurchase is set and the pause has been
+ * cleared (a still-pending, unapproved purchase never reaches here: the
+ * awaitingUserInput gate at the top of stepRunLocked returns first). */
+async function resolvePendingPurchase(
+  room: ReturnType<Env["LEDGER_ROOM"]["getByName"]>,
+  stepIndex: number,
+  pending: { toolUseId: string; intent: Intent },
+  routerDeps: RouterDeps,
+): Promise<StepResult> {
+  let toolResultText: string;
+  try {
+    await routeIntent(routerDeps, pending.intent);
+    const afterProjection = await room.getProjection();
+    const lastReceipt = afterProjection?.receipts.at(-1);
+    toolResultText = lastReceipt
+      ? `${lastReceipt.outcome}: ${lastReceipt.detail}. Remaining budget: $${(afterProjection!.remaining / 100).toFixed(2)}.`
+      : "No receipt recorded.";
+  } catch (err) {
+    toolResultText = `Error: ${err instanceof Error ? err.message : "request failed"}. Try a different approach or call finish.`;
+  }
+
+  await room.appendAgentMessage(toolResultMessage(pending.toolUseId, toolResultText));
+  await room.clearPendingPurchase();
+  await room.advanceStep();
+  await room.resetStepFailures();
+  return { finished: false, stepIndex: stepIndex + 1, awaitingUserInput: false };
+}
+
 export async function startRun(
   env: Env,
   args: {
@@ -171,18 +203,27 @@ export async function injectMessage(env: Env, taskId: `0x${string}`, text: strin
   await room.appendTranscript("user", text);
 }
 
-/** Approves a plan paused on the approval gate (findings doc R6) — clears
- * the pause and queues an approval message the same way a normal inject
- * does, so the model's next turn sees it and proceeds to execute_plan. */
+/** Approves whatever is paused on the approval gate (findings doc R6) — a
+ * multi-category plan, or a direct single-purchase proposal. A pending
+ * plan needs the model to see an approval message and explicitly decide
+ * to call execute_plan next; a pending purchase is already fully
+ * specified from the model's own tool call, so it's executed exactly as
+ * proposed on the next step (see resolvePendingPurchase below) rather
+ * than re-engaging the model, which could otherwise reconsider and
+ * propose something different from what the user actually approved. */
 export async function approvePlan(env: Env, taskId: `0x${string}`): Promise<{ ok: boolean; error?: string }> {
   const room = env.LEDGER_ROOM.getByName(taskId);
   const runState = await room.getRunState();
   if (!runState?.awaitingUserInput || runState.pendingAskUserToolId) {
-    return { ok: false, error: "no plan is awaiting approval" };
+    return { ok: false, error: "nothing is awaiting approval" };
   }
   await room.clearAwaitingUserInput();
-  await room.setInjection("I approve this plan — please proceed with execute_plan.");
-  await room.appendTranscript("user", "Approved the proposed plan.", "neutral");
+  if (runState.pendingPurchase) {
+    await room.appendTranscript("user", "Approved the proposed purchase.", "neutral");
+  } else {
+    await room.setInjection("I approve this plan — please proceed with execute_plan.");
+    await room.appendTranscript("user", "Approved the proposed plan.", "neutral");
+  }
   return { ok: true };
 }
 
@@ -346,6 +387,14 @@ async function stepRunLocked(
     return await continuePlanExecution(room, runState.stepIndex, runState.planExecution, routerDeps);
   }
 
+  // Same reasoning as planExecution above, for a single approved purchase:
+  // its propose_purchase tool_use is already persisted without a paired
+  // tool_result (see the intent branch further down), so this must run to
+  // completion regardless of the turn-limit gate below.
+  if (runState.pendingPurchase) {
+    return await resolvePendingPurchase(room, runState.stepIndex, runState.pendingPurchase, routerDeps);
+  }
+
   if (runState.stepIndex >= MAX_AGENT_TURNS) {
     await room.markFinished("Stopped after reaching the turn limit.");
     return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
@@ -492,6 +541,24 @@ async function stepRunLocked(
     await room.advanceStep();
     await room.resetStepFailures();
     return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
+  }
+
+  // approvalMode gates a direct purchase proposal the same way it gates a
+  // plan (see PendingPurchase's doc comment in lib/types.ts): a
+  // single-category run typically never calls propose_plan at all, so
+  // gating only the plan path would silently make "require approval" a
+  // no-op whenever the model takes this direct route — found live, a
+  // single-category run settled immediately despite approval being on.
+  // fetch_priced_data isn't gated — it's a cheap, non-blocking lookup the
+  // plan flow never gates either, only the eventual money-moving action.
+  if (runState.approvalMode && result.intent.kind === "purchase") {
+    await room.appendAgentMessage(result.assistantMessage);
+    await room.appendTranscript("assistant", `${describeIntent(result.intent)} — awaiting your approval.`);
+    await room.setPendingPurchase(result.toolUseId, result.intent);
+    await room.setAwaitingApproval();
+    await room.advanceStep();
+    await room.resetStepFailures();
+    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: true };
   }
 
   // A tool_use message must NEVER be persisted without its matching

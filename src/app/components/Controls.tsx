@@ -101,7 +101,7 @@ export function Controls({
           <div className="flex items-center gap-2 rounded-lg border border-brand/40 bg-brand/[0.08] px-3.5 py-2 text-xs font-medium text-text-primary">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
             {awaitingApproval
-              ? "Waiting for your approval before the plan executes."
+              ? "Waiting for your approval before this proceeds."
               : "Waiting for your reply to the agent's question below."}
           </div>
         )}
@@ -115,7 +115,7 @@ export function Controls({
           </button>
           {awaitingApproval && (
             <button className="btn btn--primary" onClick={handleApprove} disabled={approving}>
-              {approving ? "Approving…" : "Approve plan ✓"}
+              {approving ? "Approving…" : "Approve ✓"}
             </button>
           )}
           <button className="btn" onClick={handleResync} disabled={resyncing}>

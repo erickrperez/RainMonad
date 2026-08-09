@@ -236,15 +236,23 @@ export function RunSetup({ onRun, submitting }: Props) {
         )}
       </div>
 
-      <label className="flex items-center gap-2 text-xs text-text-secondary">
-        <input
-          type="checkbox"
-          className="h-3.5 w-3.5 accent-brand"
-          checked={approvalMode}
-          onChange={(e) => setApprovalMode(e.target.checked)}
-        />
-        Require approval before a proposed plan executes
-      </label>
+      <div className="flex flex-col gap-1">
+        <label className="flex items-center gap-2 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-brand"
+            checked={approvalMode}
+            onChange={(e) => setApprovalMode(e.target.checked)}
+          />
+          Require approval before any purchase or plan executes
+        </label>
+        {approvalMode && demoMode && (
+          <p className="pl-5.5 text-[11px] text-text-tertiary">
+            Only takes effect in Live agent mode — the scripted demo below always runs its fixed sequence
+            unattended.
+          </p>
+        )}
+      </div>
 
       <div className="flex flex-col gap-2.5">
         <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Agent mode</span>

@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { formatCents } from "../../lib/format.ts";
 import { mccLabel } from "../../lib/mcc.ts";
-import type { Receipt, MintedCard } from "../../lib/types.ts";
+import type { Receipt, MintedCard, CategoryCap } from "../../lib/types.ts";
 
 interface Props {
   receipts: Receipt[];
   mintedCards: MintedCard[];
   categoryMccs: number[];
+  categoryCaps: CategoryCap[];
 }
 
 type CardStatus = "unused" | "active" | "settled" | "refunded";
@@ -58,9 +59,9 @@ const STATUS_META: Record<CardStatus, { label: string; hint: string; dot: string
  * us (PRD §7.3.9) — only `last4` — so masking here hides nothing we
  * actually have; reveal shows the non-secret operational detail instead.
  */
-export function CardPanel({ receipts, mintedCards, categoryMccs }: Props) {
+export function CardPanel({ receipts, mintedCards, categoryMccs, categoryCaps }: Props) {
   if (mintedCards.length > 0) {
-    return <MultiCardGrid mintedCards={mintedCards} receipts={receipts} />;
+    return <MultiCardGrid mintedCards={mintedCards} receipts={receipts} categoryCaps={categoryCaps} />;
   }
 
   const latest = [...receipts].reverse().find((r) => r.rail === "CARD" && r.cardLast4);
@@ -110,7 +111,15 @@ function cardStatus(card: MintedCard, receipt: Receipt | undefined): CardStatus 
   return "active"; // DECLINED / APPROVED — card stays usable
 }
 
-function MultiCardGrid({ mintedCards, receipts }: { mintedCards: MintedCard[]; receipts: Receipt[] }) {
+function MultiCardGrid({
+  mintedCards,
+  receipts,
+  categoryCaps,
+}: {
+  mintedCards: MintedCard[];
+  receipts: Receipt[];
+  categoryCaps: CategoryCap[];
+}) {
   const [revealedId, setRevealedId] = useState<string | null>(null);
 
   return (
@@ -120,6 +129,13 @@ function MultiCardGrid({ mintedCards, receipts }: { mintedCards: MintedCard[]; r
         {mintedCards.map((card) => {
           const receipt = matchReceipt(card, receipts);
           const status = cardStatus(card, receipt);
+          // The category's actual on-chain-enforced budget — distinct from
+          // (and larger than) card.capCents, which is the Rain card's own
+          // authorized amount, deliberately minted at capCents/1.2 so Rain's
+          // 1.2x hold ceiling can never exceed this real cap (see
+          // mintCategoryCards in router.ts). The card face should show the
+          // budget the user actually set, not that internal safety margin.
+          const categoryCapCents = categoryCaps.find((c) => c.mcc === card.mcc)?.capCents ?? card.capCents;
           return (
             <button
               key={card.cardId}
@@ -129,7 +145,13 @@ function MultiCardGrid({ mintedCards, receipts }: { mintedCards: MintedCard[]; r
               aria-pressed={revealedId === card.cardId}
               aria-label={`${card.categoryKey} card, ending in ${card.last4}, ${STATUS_META[status].label}. Click to ${revealedId === card.cardId ? "hide" : "reveal"} details.`}
             >
-              <CategoryCardFace card={card} status={status} receipt={receipt} revealed={revealedId === card.cardId} />
+              <CategoryCardFace
+                card={card}
+                categoryCapCents={categoryCapCents}
+                status={status}
+                receipt={receipt}
+                revealed={revealedId === card.cardId}
+              />
             </button>
           );
         })}
@@ -140,17 +162,18 @@ function MultiCardGrid({ mintedCards, receipts }: { mintedCards: MintedCard[]; r
 
 function CategoryCardFace({
   card,
+  categoryCapCents,
   status,
   receipt,
   revealed,
 }: {
   card: MintedCard;
+  categoryCapCents: number;
   status: CardStatus;
   receipt: Receipt | undefined;
   revealed: boolean;
 }) {
   const meta = STATUS_META[status];
-  const holdCeilingCents = Math.round(card.capCents * 1.2);
 
   return (
     <div>
@@ -179,7 +202,7 @@ function CategoryCardFace({
           <div className="relative mt-6 flex items-end justify-between">
             <div>
               <div className="text-[10px] text-cf-text-dim/80 uppercase tracking-wide">Cap</div>
-              <div className="mono text-sm font-medium text-cf-text">{formatCents(card.capCents)}</div>
+              <div className="mono text-sm font-medium text-cf-text">{formatCents(categoryCapCents)}</div>
             </div>
             <div className="text-right text-[10px] text-cf-text-dim/80">Click to reveal</div>
           </div>
@@ -190,8 +213,8 @@ function CategoryCardFace({
               <span className="mono text-cf-text">{card.mcc}</span>
             </div>
             <div className="flex justify-between text-cf-text-dim">
-              <span>Hold ceiling</span>
-              <span className="mono text-cf-text">{formatCents(holdCeilingCents)}</span>
+              <span>Card limit</span>
+              <span className="mono text-cf-text">{formatCents(card.capCents)}</span>
             </div>
             {receipt && (
               <div className="flex justify-between text-cf-text-dim">
