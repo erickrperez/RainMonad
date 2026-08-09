@@ -1,5 +1,7 @@
 # PRD — Dual-Rail Agent Spend Control
 
+> ⚠️ **Historical pre-build spec — superseded in parts.** This PRD was written before the build and no longer describes the shipped system in several places: the app is Cloudflare Workers + Hono + Vite (not Next.js), the `DEMO_MODE` replay path was removed (every run drives the real agent), state lives in SQLite-backed Durable Objects (not in-memory), the agent model is `claude-sonnet-5`, and the deployed contract is PolicyLedger **v2** with per-category caps. See `README.md` for the current architecture and `.ai_context/History.md` for the full decision log.
+
 **Working title:** Ledgerline
 **Event:** Raingentic Commerce Hackathon, New York — Monad + Rain tracks
 **Build window:** ~24 hours, solo

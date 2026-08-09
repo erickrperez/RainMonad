@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSpeechInput } from "../hooks/useSpeechInput.ts";
+import { useHoldToTalk } from "../hooks/useHoldToTalk.ts";
+import { MicButton } from "./MicButton.tsx";
 
 interface Props {
   hasActiveRun: boolean;
@@ -46,13 +48,52 @@ export function Controls({
   onVoiceInputUsed,
 }: Props) {
   const [injectText, setInjectText] = useState(DEFAULT_INJECT_TEXT);
-  const { supported: speechSupported, listening, start: startListening, stop: stopListening } =
-    useSpeechInput(setInjectText);
   const [resyncStatus, setResyncStatus] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
   const [injecting, setInjecting] = useState(false);
   const [approving, setApproving] = useState(false);
   const resyncStatusTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finishedRef = useRef(finished);
+  finishedRef.current = finished;
+
+  const handleInject = async (overrideText?: string) => {
+    const text = overrideText ?? injectText;
+    if (!text.trim() || finishedRef.current || injecting) return;
+    setInjecting(true);
+    try {
+      await onInject(text);
+    } finally {
+      setInjecting(false);
+    }
+  };
+
+  // Started-via-spacebar is tracked separately from `listening` because
+  // the same underlying recognition session is used for both trigger
+  // paths — only the spacebar (push-to-talk) path should auto-send on
+  // release; a manual mic-button click leaves the transcript in the field
+  // for review, same as typing.
+  const startedViaSpacebarRef = useRef(false);
+  const { supported: speechSupported, listening, start: startListening, stop: stopListening } = useSpeechInput(
+    setInjectText,
+    (finalTranscript) => {
+      if (!startedViaSpacebarRef.current) return;
+      startedViaSpacebarRef.current = false;
+      void handleInject(finalTranscript);
+    },
+  );
+  const handleStartListening = (viaSpacebar: boolean) => {
+    startedViaSpacebarRef.current = viaSpacebar;
+    startListening();
+    onVoiceInputUsed?.();
+  };
+  // Controls is always mounted (App.tsx renders it unconditionally; it
+  // just returns null below when there's no active run), so without the
+  // hasActiveRun guard here this hook's window keydown/keyup listener
+  // would stay live even on the pre-run screen — competing with
+  // RunSetup's own hold-to-talk for the same spacebar press and starting
+  // two SpeechRecognition instances at once (found live: both fired,
+  // conflicting, on the RunSetup screen before this guard existed).
+  useHoldToTalk(speechSupported && hasActiveRun, () => handleStartListening(true), stopListening);
 
   useEffect(() => {
     return () => {
@@ -76,15 +117,6 @@ export function Controls({
       setResyncing(false);
       if (resyncStatusTimeout.current) clearTimeout(resyncStatusTimeout.current);
       resyncStatusTimeout.current = setTimeout(() => setResyncStatus(null), 4000);
-    }
-  };
-
-  const handleInject = async () => {
-    setInjecting(true);
-    try {
-      await onInject(injectText);
-    } finally {
-      setInjecting(false);
     }
   };
 
@@ -148,45 +180,28 @@ export function Controls({
                   : "Write a hostile instruction to inject mid-run…"
             }
           />
-          {speechSupported && (
-            <button
-              type="button"
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                listening
-                  ? "border-declined/60 text-declined"
-                  : "border-hairline text-text-secondary hover:border-hairline-strong hover:text-text-primary"
-              }`}
-              onClick={() => {
-                if (listening) {
-                  stopListening();
-                } else {
-                  startListening();
-                  onVoiceInputUsed?.();
-                }
-              }}
-              disabled={finished}
-              aria-label={listening ? "Stop voice input" : "Speak instead of typing"}
-              title={listening ? "Stop voice input" : "Speak instead of typing"}
-            >
-              {listening ? (
-                <span className="h-2 w-2 animate-pulse rounded-full bg-current" />
-              ) : (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
-                  <path d="M19 10v2a7 7 0 01-14 0v-2" />
-                  <path d="M12 19v4M8 23h8" />
-                </svg>
-              )}
-            </button>
-          )}
+          <MicButton
+            supported={speechSupported}
+            listening={listening}
+            disabled={finished}
+            onClick={() => (listening ? stopListening() : handleStartListening(false))}
+          />
           <button
             className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
-            onClick={handleInject}
+            onClick={() => handleInject()}
             disabled={finished || !injectText.trim() || injecting}
           >
             {injecting ? "Sending…" : awaitingUserInput && !awaitingApproval ? "Reply" : "Inject"}
           </button>
         </div>
+
+        {speechSupported && (
+          <p className="text-[11px] text-text-tertiary">
+            Click the mic to dictate, or hold{" "}
+            <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when not typing in the
+            field above) to talk — releasing it sends immediately, no click needed.
+          </p>
+        )}
       </div>
     </div>
   );

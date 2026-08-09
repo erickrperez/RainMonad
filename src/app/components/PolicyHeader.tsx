@@ -3,11 +3,13 @@ import { formatCountdown, truncateHash } from "../../lib/format.ts";
 import { Brand } from "./Brand.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 import { SpeechOutputToggle } from "./SpeechOutputToggle.tsx";
+import { ChainBadge } from "./ChainBadge.tsx";
 import type { Policy } from "../../lib/types.ts";
 
 interface Props {
   policy: Policy;
   explorerBase: string;
+  contractAddress: string;
   connected: boolean;
   speechSupported: boolean;
   speechEnabled: boolean;
@@ -18,6 +20,7 @@ interface Props {
 export function PolicyHeader({
   policy,
   explorerBase,
+  contractAddress,
   connected,
   speechSupported,
   speechEnabled,
@@ -37,6 +40,7 @@ export function PolicyHeader({
     <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4 sm:px-6 lg:px-8">
         <Brand size="md" as="h1" />
+        <ChainBadge explorerBase={explorerBase} contractAddress={contractAddress} />
         <span className="hidden h-4 w-px bg-hairline-strong sm:block" />
         <p className="min-w-0 flex-1 truncate text-sm text-text-secondary" title={policy.intent}>
           {policy.intent}

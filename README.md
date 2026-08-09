@@ -24,17 +24,17 @@ Hono Worker
                                                                      └──▶ PolicyLedger.sol (Monad testnet)
 ```
 
-The LLM never calls Rain or x402 directly — it emits intents (`fetch_priced_data`, `propose_purchase`, `finish`) via tool use, and `router.ts` is the only code path that touches money. One Cloudflare Worker hosts the dashboard (static assets), the API, the x402 seller routes, and the agent orchestration — see `src/worker/`.
+The LLM never calls Rain or x402 directly — it emits intents (`fetch_priced_data`, `propose_purchase`, `ask_user`, `propose_plan`, `execute_plan`, `finish`) via tool use, and `router.ts` is the only code path that touches money. One Cloudflare Worker hosts the dashboard (static assets), the API, the x402 seller routes, and the agent orchestration — see `src/worker/`.
 
 | Layer | Choice |
 |---|---|
 | Runtime | Cloudflare Workers + Durable Objects (SQLite-backed, WebSocket hibernation) |
-| Chain | Monad testnet (10143), contract at [`0x85a7a6fd125898dae22663cee93140e87a5c5bba`](https://monadvision.com/address/0x85a7a6fd125898dae22663cee93140e87a5c5bba) |
+| Chain | Monad testnet (10143), contract at [`0x4dd535d7d20da200e37fb2c6fc6513443a85c835`](https://monadvision.com/address/0x4dd535d7d20da200e37fb2c6fc6513443a85c835) (v2, per-category caps) |
 | Chain client | viem, signed by a **Privy server wallet** (`createViemAccount`) — no raw private keys anywhere |
 | x402 | `@x402/core`, `@x402/evm`, `@x402/hono`, `@x402/fetch` (v2 protocol), facilitator at `x402-facilitator.molandak.org` |
 | Card rail | Rain sandbox (`api-dev.raincards.xyz`) — scoped virtual cards, minted per purchase |
 | Agent | `@anthropic-ai/sdk`, `claude-sonnet-5`, direct tool-use loop (no framework) |
-| UI | Vite + React, hand-written CSS (no framework) |
+| UI | Vite + React, Tailwind v4 |
 
 ## Setup
 
@@ -66,7 +66,7 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `record-nightout-demo` | Records the night-out multi-category demo video (`demo/ledgerline-nightout-demo.webm`) — per-category caps, up-front card minting, the catalog-driven plan, and the approval gate |
 | `warm-catalog` | Pre-demo warm of the night-out catalog (Apify + Ticketmaster) — `npm run warm-catalog`, same route the "Refresh data" UI button calls |
 
-Contracts (Foundry, in `contracts/`): `forge test` runs 13 tests covering the budget gate, expiry, non-operator reverts, the 1.2× hold-overage saturation path, refund-after-max-budget, and double-finalize protection.
+Contracts (Foundry, in `contracts/`): `forge test` runs 24 tests covering the budget gate, expiry, non-operator reverts, the 1.2× hold-overage saturation path, refund-after-max-budget, double-finalize protection, and the v2 per-category caps (enforcement, whitelist semantics, cross-category independence, category-scoped overage/refund/decline).
 
 ## Deploying
 

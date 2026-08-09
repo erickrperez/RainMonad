@@ -826,7 +826,7 @@ Your provisioned team:
 | 34 | 11 explicit decline reasons | All confirmed working via `declineReason` field |
 | 35 | Partial reversals via `newAmount` | `newAmount: 400` reduces auth; `newAmount: 0` fully releases |
 | 36 | Transfer min $2.00 | Payment route simulation requires >= $2.00 |
-| 37 | Transfer response is async | Returns `202` with `simulationId`, `flow`, `status: "accepted"` |
+| 37 | Transfer response is async | Returns `202` with `{"success": true}` — **not** the OpenAPI `{simulationId, flow, status}` shape (see §7.3) |
 | 38 | Scoped card limits | Docs claim 10 active/10 per day/$5k spend — **none enforced in sandbox** |
 | 39 | `transferMessage` pattern | Must match `^[a-zA-Z0-9 ]*$` — hyphens/special chars rejected |
 | 40 | Transfer sim response | Returns `{"success": true}`, not the `{simulationId, flow, ...}` shape from OpenAPI |

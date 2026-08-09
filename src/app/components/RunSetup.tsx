@@ -3,6 +3,9 @@ import { CATALOG_CATEGORIES } from "../../lib/categories.ts";
 import { MAX_BUDGET_CENTS, TASK_DESCRIPTION_MAX_LENGTH } from "../../lib/constants.ts";
 import type { CategoryCap } from "../../lib/types.ts";
 import { api } from "../api.ts";
+import { useSpeechInput } from "../hooks/useSpeechInput.ts";
+import { useHoldToTalk } from "../hooks/useHoldToTalk.ts";
+import { MicButton } from "./MicButton.tsx";
 
 export interface RunFormValues {
   taskDescription: string;
@@ -47,6 +50,13 @@ export function RunSetup({ onRun, submitting }: Props) {
   const [approvalMode, setApprovalMode] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
+  const {
+    supported: speechSupported,
+    listening: listeningForTask,
+    start: startListeningForTask,
+    stop: stopListeningForTask,
+  } = useSpeechInput(setTaskDescription);
+  useHoldToTalk(speechSupported, startListeningForTask, stopListeningForTask);
 
   const budgetCents = Math.round(Number(budgetDollars) * 100);
   const budgetValid = Number.isFinite(budgetCents) && budgetCents > 0 && budgetCents <= MAX_BUDGET_CENTS;
@@ -113,13 +123,27 @@ export function RunSetup({ onRun, submitting }: Props) {
 
       <label className="flex flex-col gap-1.5">
         <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Task</span>
-        <textarea
-          className="field-input resize-none"
-          value={taskDescription}
-          onChange={(e) => setTaskDescription(e.target.value)}
-          rows={2}
-          maxLength={TASK_DESCRIPTION_MAX_LENGTH}
-        />
+        <div className="flex items-start gap-2">
+          <textarea
+            className="field-input resize-none"
+            value={taskDescription}
+            onChange={(e) => setTaskDescription(e.target.value)}
+            rows={2}
+            maxLength={TASK_DESCRIPTION_MAX_LENGTH}
+            placeholder={listeningForTask ? "Listening…" : undefined}
+          />
+          <MicButton
+            supported={speechSupported}
+            listening={listeningForTask}
+            onClick={() => (listeningForTask ? stopListeningForTask() : startListeningForTask())}
+          />
+        </div>
+        {speechSupported && (
+          <p className="text-[11px] text-text-tertiary">
+            Click the mic, or hold <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when
+            not typing in the field above) to talk instead of type.
+          </p>
+        )}
       </label>
 
       <div className="flex gap-4">

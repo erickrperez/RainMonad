@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { useProjection } from "./hooks/useProjection.ts";
 import { useSpeechOutput } from "./hooks/useSpeechOutput.ts";
+import { useEagerMicPermission } from "./hooks/useEagerMicPermission.ts";
 import { PolicyHeader } from "./components/PolicyHeader.tsx";
 import { BudgetMeter } from "./components/BudgetMeter.tsx";
 import { ReceiptFeed } from "./components/ReceiptFeed.tsx";
@@ -11,6 +12,8 @@ import { RunSetup, type RunFormValues } from "./components/RunSetup.tsx";
 import { CardPanel } from "./components/CardPanel.tsx";
 import { Brand } from "./components/Brand.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
+import { ChainBadge } from "./components/ChainBadge.tsx";
+import { LEDGER_CONTRACT_ADDRESS } from "../lib/constants.ts";
 import type { Receipt } from "../lib/types.ts";
 
 const EXPLORER_BASE = "https://monadvision.com";
@@ -34,6 +37,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const { projection, connected } = useProjection(taskId);
   const speech = useSpeechOutput(projection?.transcript ?? []);
+  useEagerMicPermission();
 
   const finished = projection?.runState?.finished ?? false;
   const stepIndex = projection?.runState?.stepIndex ?? 0;
@@ -151,6 +155,7 @@ export function App() {
         <PolicyHeader
           policy={projection.policy}
           explorerBase={EXPLORER_BASE}
+          contractAddress={LEDGER_CONTRACT_ADDRESS}
           connected={connected}
           speechSupported={speech.supported}
           speechEnabled={speech.enabled}
@@ -166,7 +171,10 @@ export function App() {
                 Give an agent a budget on-chain, and it can spend it anywhere.
               </p>
             </div>
-            <ThemeToggle />
+            <div className="flex shrink-0 items-center gap-2">
+              <ChainBadge explorerBase={EXPLORER_BASE} contractAddress={LEDGER_CONTRACT_ADDRESS} />
+              <ThemeToggle />
+            </div>
           </div>
         </header>
       )}
