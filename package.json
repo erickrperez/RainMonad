@@ -18,7 +18,8 @@
     "deploy-contract": "node --env-file=.env scripts/deploy-contract.ts",
     "e2e-test": "node --env-file=.env scripts/e2e-test.ts",
     "setup-agent-policy": "node --env-file=.env scripts/setup-agent-policy.mjs",
-    "verify-agent-policy": "node --env-file=.env scripts/verify-agent-policy.ts"
+    "verify-agent-policy": "node --env-file=.env scripts/verify-agent-policy.ts",
+    "record-demo": "node scripts/record-demo.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",
@@ -42,6 +43,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.0.5",
+    "playwright": "^1.62.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.2",
     "vite": "^8.2.1",

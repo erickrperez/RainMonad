@@ -23,7 +23,7 @@ export function PolicyHeader({ policy, explorerBase, connected }: Props) {
   return (
     <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4 sm:px-6 lg:px-8">
-        <Brand size="md" />
+        <Brand size="md" as="h1" />
         <span className="hidden h-4 w-px bg-hairline-strong sm:block" />
         <p className="min-w-0 flex-1 truncate text-sm text-text-secondary" title={policy.intent}>
           {policy.intent}

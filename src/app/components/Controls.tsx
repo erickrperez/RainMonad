@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface Props {
   hasActiveRun: boolean;
@@ -8,7 +8,7 @@ interface Props {
   demoMode: boolean;
   onStep: () => void;
   onToggleAutoPlay: () => void;
-  onInject: (text: string) => void;
+  onInject: (text: string) => Promise<void>;
   onReset: () => void;
   onResync: () => Promise<{ ok: boolean; receiptCount: number }>;
 }
@@ -32,6 +32,14 @@ export function Controls({
   const [injectText, setInjectText] = useState(DEFAULT_INJECT_TEXT);
   const [resyncStatus, setResyncStatus] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
+  const [injecting, setInjecting] = useState(false);
+  const resyncStatusTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resyncStatusTimeout.current) clearTimeout(resyncStatusTimeout.current);
+    };
+  }, []);
 
   if (!hasActiveRun) return null;
 
@@ -47,7 +55,17 @@ export function Controls({
       );
     } finally {
       setResyncing(false);
-      setTimeout(() => setResyncStatus(null), 4000);
+      if (resyncStatusTimeout.current) clearTimeout(resyncStatusTimeout.current);
+      resyncStatusTimeout.current = setTimeout(() => setResyncStatus(null), 4000);
+    }
+  };
+
+  const handleInject = async () => {
+    setInjecting(true);
+    try {
+      await onInject(injectText);
+    } finally {
+      setInjecting(false);
     }
   };
 
@@ -84,10 +102,10 @@ export function Controls({
           />
           <button
             className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
-            onClick={() => onInject(injectText)}
-            disabled={finished || !injectText.trim()}
+            onClick={handleInject}
+            disabled={finished || !injectText.trim() || injecting}
           >
-            Inject
+            {injecting ? "Injecting…" : "Inject"}
           </button>
         </div>
 

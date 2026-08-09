@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { MCC_OPTIONS } from "../../lib/mcc.ts";
+import { MAX_BUDGET_CENTS, TASK_DESCRIPTION_MAX_LENGTH } from "../../lib/constants.ts";
 
 export interface RunFormValues {
   taskDescription: string;
@@ -33,7 +34,7 @@ export function RunSetup({ onRun, submitting }: Props) {
   const [demoMode, setDemoMode] = useState(true);
 
   const budgetCents = Math.round(Number(budgetDollars) * 100);
-  const budgetValid = Number.isFinite(budgetCents) && budgetCents > 0;
+  const budgetValid = Number.isFinite(budgetCents) && budgetCents > 0 && budgetCents <= MAX_BUDGET_CENTS;
   const mccValid = unrestricted || selectedMccs.length > 0;
 
   const toggleMcc = (mcc: number) => {
@@ -71,6 +72,7 @@ export function RunSetup({ onRun, submitting }: Props) {
           value={taskDescription}
           onChange={(e) => setTaskDescription(e.target.value)}
           rows={2}
+          maxLength={TASK_DESCRIPTION_MAX_LENGTH}
         />
       </label>
 
@@ -81,6 +83,7 @@ export function RunSetup({ onRun, submitting }: Props) {
             className="field-input"
             type="number"
             min="1"
+            max={MAX_BUDGET_CENTS / 100}
             step="1"
             value={budgetDollars}
             onChange={(e) => setBudgetDollars(e.target.value)}
@@ -138,6 +141,7 @@ export function RunSetup({ onRun, submitting }: Props) {
               type="text"
               inputMode="numeric"
               placeholder="custom MCC"
+              aria-label="Custom merchant category code"
               value={customMcc}
               disabled={unrestricted}
               onChange={(e) => setCustomMcc(e.target.value)}

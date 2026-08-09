@@ -103,8 +103,14 @@ export class LedgerRoom extends DurableObject<Env> {
       for (const migration of migrations) {
         try {
           this.ctx.storage.sql.exec(migration);
-        } catch {
-          // Column already exists on this instance — fine.
+        } catch (err) {
+          // "duplicate column" means this instance already has it — fine.
+          // Any other error (disk full, SQLite corruption) must propagate
+          // so the DO fails to construct rather than silently running with
+          // a broken schema.
+          if (!(err instanceof Error) || !err.message.includes("duplicate column")) {
+            throw err;
+          }
         }
       }
     });
@@ -240,6 +246,17 @@ export class LedgerRoom extends DurableObject<Env> {
 
   releaseStep(): void {
     this.ctx.storage.sql.exec("UPDATE run_state SET stepping_since = 0 WHERE id = 0");
+  }
+
+  /** Pushes the stale-lock deadline out from a live in-flight step (E2E audit
+   * N5). A real live-agent step (Anthropic turn + a Rain mint/chain write)
+   * can run long enough to approach STALE_LOCK_MS on its own; without a
+   * checkpoint, a second /step call would see the lock as abandoned and
+   * steal it mid-flight — the exact double-Anthropic-call corruption the
+   * lock exists to prevent. Call this right before each slow sub-operation
+   * so the deadline is measured from the last known-alive checkpoint. */
+  renewStep(): void {
+    this.ctx.storage.sql.exec("UPDATE run_state SET stepping_since = ? WHERE id = 0", Date.now());
   }
 
   /** Returns the new failure count so the caller can decide whether to give up. */

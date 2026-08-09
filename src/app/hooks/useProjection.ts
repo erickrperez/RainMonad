@@ -50,7 +50,10 @@ export function useProjection(taskId: string | null): Result {
         setConnected(false);
         // The DO sends a full snapshot on every fresh connect, so a plain
         // reconnect is enough to catch up — no separate resync call needed.
-        const delay = Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS);
+        // Jitter avoids every open tab reconnecting in lockstep after a
+        // shared blip (e.g. a DO restart affecting all its connections).
+        const base = Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS);
+        const delay = base + Math.random() * base * 0.25;
         attempt += 1;
         reconnectTimer = setTimeout(connect, delay);
       };

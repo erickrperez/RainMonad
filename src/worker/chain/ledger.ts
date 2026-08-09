@@ -56,6 +56,17 @@ export interface ChainReceipt {
 class TxQueue {
   private tail: Promise<void> = Promise.resolve();
 
+  /**
+   * Enqueues a function to run after all previously enqueued functions
+   * complete (success or failure). Uses .then(fn, fn) — passing fn as both
+   * fulfillment and rejection handler — so the queue always advances
+   * regardless of whether the previous step threw. Note: if fn throws
+   * synchronously (before returning a promise), it will be invoked twice
+   * (once as fulfillment handler, once as rejection handler). All queued
+   * functions in this codebase are async and return promises, so this is
+   * safe in practice, but it's a subtlety worth knowing when adding new
+   * callers.
+   */
   enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.tail.then(fn, fn);
     this.tail = run.then(

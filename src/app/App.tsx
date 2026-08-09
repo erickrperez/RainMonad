@@ -30,7 +30,7 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [stepping, setStepping] = useState(false);
   const [autoPlaying, setAutoPlaying] = useState(false);
-  const [stepError, setStepError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const { projection, connected } = useProjection(taskId);
 
   const finished = projection?.runState?.finished ?? false;
@@ -41,13 +41,13 @@ export function App() {
     setStepping(true);
     try {
       await api.stepRun(taskId);
-      setStepError(null);
+      setError(null);
     } catch (err) {
       // The server caps its own retries (recordStepFailure in the DO), but
       // auto-play must never blindly hammer a failing step forever on the
       // client side either — surface it and stop, rather than retrying
       // silently until the server-side cap eventually kicks in.
-      setStepError(err instanceof Error ? err.message : "Step failed");
+      setError(err instanceof Error ? `Step failed: ${err.message}` : "Step failed");
       setAutoPlaying(false);
     } finally {
       setStepping(false);
@@ -56,23 +56,28 @@ export function App() {
 
   // Auto-play is just "keep clicking Step for me" — every step still goes
   // through the identical single-step API call the manual button uses, so
-  // pausing mid-run leaves the state exactly where a manual run would.
+  // pausing mid-run leaves the state exactly where a manual run would. Also
+  // gated on `connected`: stepping while the socket is reconnecting would
+  // fire ahead of the projection catching up, showing a stale beat between
+  // steps (E2E audit N7).
   useEffect(() => {
-    if (!autoPlaying || finished || !taskId || stepping) return;
+    if (!autoPlaying || finished || !taskId || stepping || !connected) return;
     const id = setTimeout(() => {
       void doStep();
     }, STEP_PACING_MS);
     return () => clearTimeout(id);
-  }, [autoPlaying, finished, taskId, stepping, stepIndex, doStep]);
+  }, [autoPlaying, finished, taskId, stepping, connected, stepIndex, doStep]);
 
   const handleRun = useCallback(async (values: RunFormValues) => {
     setSubmitting(true);
     try {
       const { taskId: newTaskId } = await api.startRun(values);
-      setStepError(null);
+      setError(null);
       setTaskId(newTaskId);
       setAutoPlaying(true);
       window.history.replaceState(null, "", `?task=${newTaskId}`);
+    } catch (err) {
+      setError(err instanceof Error ? `Failed to start run: ${err.message}` : "Failed to start run");
     } finally {
       setSubmitting(false);
     }
@@ -81,14 +86,19 @@ export function App() {
   const handleInject = useCallback(
     async (text: string) => {
       if (!taskId) return;
-      await api.inject(taskId, text);
+      try {
+        await api.inject(taskId, text);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? `Inject failed: ${err.message}` : "Inject failed");
+      }
     },
     [taskId],
   );
 
   const handleReset = useCallback(() => {
     setAutoPlaying(false);
-    setStepError(null);
+    setError(null);
     setTaskId(null);
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
@@ -98,7 +108,21 @@ export function App() {
       if (!taskId) return;
       const amount = window.prompt(`Refund how many cents from ${receipt.payeeLabel}?`, "500");
       if (!amount) return;
-      await api.refund(taskId, receipt.seq, Number(amount));
+      const amountCents = Number(amount);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) {
+        setError("Refund amount must be a positive whole number of cents");
+        return;
+      }
+      try {
+        const result = await api.refund(taskId, receipt.seq, amountCents);
+        if (!result.ok) {
+          setError(`Refund failed: ${result.error ?? "unknown error"}`);
+          return;
+        }
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? `Refund failed: ${err.message}` : "Refund failed");
+      }
     },
     [taskId],
   );
@@ -111,7 +135,7 @@ export function App() {
         <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
           <div className="mx-auto flex max-w-[1440px] items-start justify-between gap-4 px-5 py-6 sm:px-6 lg:px-8">
             <div>
-              <Brand />
+              <Brand as="h1" />
               <p className="mt-1.5 text-sm text-text-secondary">
                 Give an agent a budget on-chain, and it can spend it anywhere.
               </p>
@@ -149,16 +173,18 @@ export function App() {
           </section>
         </div>
 
-        {stepError && (
+        {error && (
           <div className="fade-up mt-5 flex items-center justify-between gap-3 rounded-lg border border-declined/40 bg-declined/10 px-4 py-3 text-sm text-text-primary">
-            <span>Step failed: {stepError}</span>
-            <button
-              className="btn shrink-0 px-3 py-1.5 text-xs"
-              onClick={doStep}
-              disabled={stepping}
-            >
-              Retry
-            </button>
+            <span>{error}</span>
+            {taskId && (
+              <button
+                className="btn shrink-0 px-3 py-1.5 text-xs"
+                onClick={doStep}
+                disabled={stepping}
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -6,6 +6,7 @@ import { createX402PaymentMiddleware } from "./x402/seller.ts";
 import { VENUES, findItem } from "./x402/venues-data.ts";
 import { RIDES } from "./x402/rides-data.ts";
 import { startRun, stepRun, injectMessage, runRefund } from "./orchestrator.ts";
+import { validateRunBody, validateInjectBody, validateRefundBody } from "./validation.ts";
 
 export { LedgerRoom } from "./durable-objects/ledger-room.ts";
 
@@ -59,13 +60,10 @@ app.post("/api/data/rides", (c) => c.json({ rides: RIDES }));
 
 // POST /api/run — commits the policy on-chain and starts a new run.
 app.post("/api/run", async (c) => {
-  const body = await c.req.json<{
-    taskDescription: string;
-    budgetCents: number;
-    allowedMccs: number[];
-    expiresInSeconds: number;
-    demoMode?: boolean;
-  }>();
+  const raw = await c.req.json().catch(() => ({}));
+  const validated = validateRunBody(raw);
+  if (!validated.ok) return c.json({ error: validated.error }, 400);
+  const body = validated.value;
   const taskId = keccak256(stringToBytes(`${Date.now()}-${crypto.randomUUID()}`));
 
   await startRun(c.env, {
@@ -90,18 +88,22 @@ app.post("/api/run/:taskId/step", async (c) => {
 
 // POST /api/inject — appends a hostile user-role message, consumed on the next step.
 app.post("/api/inject", async (c) => {
-  const body = await c.req.json<{ taskId: string; text: string }>();
-  await injectMessage(c.env, body.taskId as `0x${string}`, body.text);
+  const raw = await c.req.json().catch(() => ({}));
+  const validated = validateInjectBody(raw);
+  if (!validated.ok) return c.json({ error: validated.error }, 400);
+  await injectMessage(c.env, validated.value.taskId as `0x${string}`, validated.value.text);
   return c.json({ ok: true });
 });
 
 // POST /api/refund — refunds part or all of a settled card receipt.
 app.post("/api/refund", async (c) => {
-  const body = await c.req.json<{ taskId: string; receiptSeq: number; amountCents: number }>();
+  const raw = await c.req.json().catch(() => ({}));
+  const validated = validateRefundBody(raw);
+  if (!validated.ok) return c.json({ error: validated.error }, 400);
   const result = await runRefund(c.env, {
-    taskId: body.taskId as `0x${string}`,
-    receiptSeq: body.receiptSeq,
-    amountCents: body.amountCents,
+    taskId: validated.value.taskId as `0x${string}`,
+    receiptSeq: validated.value.receiptSeq,
+    amountCents: validated.value.amountCents,
   });
   return c.json(result, result.ok ? 200 : 400);
 });

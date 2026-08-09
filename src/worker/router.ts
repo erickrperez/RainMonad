@@ -157,6 +157,29 @@ async function runCardLifecycle(
   // exceed the policy's remaining budget (PRD §6). Hygiene against real
   // Rain, not protection in this sandbox (§7.6) — reserve() is what protects.
   const cardCapCents = Math.min(intent.amountCents, Math.floor(Number(remainingCents) / 1.2));
+  if (cardCapCents <= 0) {
+    // Edge case: remaining budget is so small that the 1.2x hold-ceiling
+    // division floors to zero. A 0-cap card would mint but immediately fail
+    // authorization — skip the wasted Rain API call and decline locally.
+    const { txHash } = await deps.ledger.finalize({
+      taskId: deps.taskId,
+      reservationId,
+      outcome: "DECLINED",
+      finalAmountCents: 0n,
+      detail: "budget_exceeded",
+    });
+    await deps.onReceipt({
+      rail: "CARD",
+      outcome: "DECLINED",
+      amountCents: intent.amountCents,
+      payeeLabel: intent.merchantName,
+      mcc: intent.mcc,
+      spentToDate: Number(policy.spentCents),
+      detail: "budget_exceeded",
+      txHash,
+    });
+    return;
+  }
   const { sessionId } = await buildSessionId();
   const mintArgs = {
     userId: deps.config.RAIN_USER_ID,

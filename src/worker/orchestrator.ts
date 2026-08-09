@@ -106,7 +106,12 @@ export async function runRefund(
     detail: refundDetail,
   });
 
-  const spentToDate = Math.max(0, (projection?.policy.budgetCents ?? 0) - (projection?.remaining ?? 0) - args.amountCents);
+  // Compute spentToDate from the post-finalize chain state rather than the
+  // pre-refund projection cache — the chain's finalize() above already
+  // recorded the correct spentToDate on-chain, and the projection may be
+  // stale if another receipt was added concurrently.
+  const postPolicy = await ledger.getPolicy(args.taskId);
+  const spentToDate = Number(postPolicy.spentCents);
   await room.addReceipt({
     taskId: args.taskId,
     rail: "CARD",
@@ -233,6 +238,11 @@ async function stepRunLocked(
     await room.appendAgentMessage(injectedMessage);
   }
 
+  // Renew the step lock right before the slowest sub-operation (see
+  // renewStep's doc comment) so a genuinely long Anthropic turn doesn't let
+  // a second /step call steal the lock out from under this one.
+  await room.renewStep();
+
   // stepAgent can throw (Anthropic outage, network) before anything is
   // persisted — safe to let that propagate to stepRun's failure cap above.
   const result = await stepAgent(env, systemPrompt, messages);
@@ -268,6 +278,7 @@ async function stepRunLocked(
   // pair, so a mid-routing failure becomes a visible tool result the model
   // can react to, never a permanently broken history.
   await room.appendTranscript("assistant", describeIntent(result.intent));
+  await room.renewStep();
   let toolResultText: string;
   try {
     await routeIntent(routerDeps, result.intent);

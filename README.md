@@ -63,6 +63,7 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `setup-wallets` | Verifies Anthropic/Privy credentials, creates the two Privy server wallets |
 | `setup-agent-policy` | Creates + attaches a Privy signing-time policy to the agent wallet (contract allowlist + per-tx USDC cap) — `node --env-file=.env scripts/setup-agent-policy.mjs` |
 | `verify-agent-policy` | Proves the policy against the live wallet: an allowed contract call succeeds, a disallowed tx target and a disallowed typed-data payment are both rejected by Privy |
+| `record-demo` | Re-records the non-negotiable backup video (`demo/ledgerline-backup-demo.webm`) via Playwright against a running app (`npm run dev` first) — `BASE_URL=http://localhost:5173 npm run record-demo` |
 
 Contracts (Foundry, in `contracts/`): `forge test` runs 13 tests covering the budget gate, expiry, non-operator reverts, the 1.2× hold-overage saturation path, refund-after-max-budget, and double-finalize protection.
 
@@ -89,7 +90,7 @@ Everything is editable and presenter-controlled — nothing races a client-side 
 
 **The three-layer answer**, if asked "what stops the agent from just spending it all?": Privy's wallet policy refuses to *sign* a transaction outside the ledger contract or a USDC payment above the per-request cap, the contract refuses to *record* a budget breach (`reserve()` reverts before any money moves), and Rain refuses to *authorize* an out-of-category charge. All three are live and independently verified (`npm run verify-agent-policy`, `contracts/test/PolicyLedger.t.sol`, the injection beat itself) — say it in that order, since it walks the money forward in time.
 
-A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded against the live production app, not staged, capturing all four beats above end to end.
+A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded end to end against the real running app via Playwright (`npm run record-demo`, see `scripts/record-demo.mjs`), not staged or mocked, capturing all five beats above: policy commit, x402 payment, the injection beat declined by Rain on MCC, the card-rail settlement, and the refund.
 
 ## What the agent can actually do
 

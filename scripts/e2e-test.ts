@@ -111,7 +111,15 @@ async function main() {
     expiresAt: BigInt(Math.floor(Date.now() / 1000) + 3),
     intent: "expiry test",
   });
-  await new Promise((resolve) => setTimeout(resolve, 4000));
+  // Poll getPolicy() until the policy is actually expired rather than
+  // relying on a fixed setTimeout — avoids flakiness on slow CI machines
+  // where the 4s wait might not be enough.
+  for (let i = 0; i < 20; i++) {
+    const p = await ledger.getPolicy(expiryTaskId);
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+    if (nowSec > p.expiresAt) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
   const beforeExpiry = receipts.length;
   await routeIntent(
     { config, ledger, taskId: expiryTaskId, baseUrl: "http://localhost:8787", onReceipt },
