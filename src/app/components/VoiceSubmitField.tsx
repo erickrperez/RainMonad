@@ -88,11 +88,45 @@ export function VoiceSubmitField({
   // moment the session ends; a manual mic-button click leaves the
   // transcript in the field for review, same as typing.
   const autoSubmitOnEndRef = useRef(false);
-  const { supported: speechSupported, listening, start: startRaw, stop } = useSpeechInput(setText, (finalTranscript) => {
-    if (!autoSubmitOnEndRef.current) return;
-    autoSubmitOnEndRef.current = false;
-    void submit(finalTranscript);
-  });
+  // Auto-listen retry state — see the onError callback below for why.
+  const autoListenAttemptRef = useRef(false);
+  const autoListenRetriesRef = useRef(0);
+  const autoListenRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const {
+    supported: speechSupported,
+    listening,
+    start: startRaw,
+    stop,
+  } = useSpeechInput(
+    setText,
+    (finalTranscript) => {
+      autoListenAttemptRef.current = false;
+      if (!autoSubmitOnEndRef.current) return;
+      autoSubmitOnEndRef.current = false;
+      void submit(finalTranscript);
+    },
+    (errorCode) => {
+      if (!autoListenAttemptRef.current) return; // a manual/hold-to-talk session's own error — nothing to retry
+      autoListenAttemptRef.current = false;
+      // Found live: "the mic doesn't automatically activate." The eager
+      // permission request on page load (useEagerMicPermission) can still
+      // be an unanswered dialog the instant this auto-listen effect fires
+      // — with no fresh user gesture of its own, the browser can't show a
+      // second prompt, so start() fails immediately (errorCode is
+      // typically "not-allowed"). One bounded retry after a beat catches
+      // permission resolving a moment later, without retrying forever if
+      // the mic is genuinely denied/unavailable.
+      if (autoListenRetriesRef.current < 2) {
+        autoListenRetriesRef.current += 1;
+        autoListenRetryTimeoutRef.current = setTimeout(() => {
+          autoListenAttemptRef.current = true;
+          autoSubmitOnEndRef.current = true;
+          startRaw(false);
+        }, 1200);
+      }
+    },
+  );
   // continuous=true for anything the user explicitly starts and ends
   // themselves (a held key, a second click) — continuous=false is only
   // for the hands-free auto-listen effect below, where the browser's own
@@ -109,10 +143,16 @@ export function VoiceSubmitField({
   onVoiceInputUsedRef.current = onVoiceInputUsed;
   useEffect(() => {
     if (!autoListen || !speechSupported || disabled) return;
+    autoListenRetriesRef.current = 0;
+    autoListenAttemptRef.current = true;
     autoSubmitOnEndRef.current = true;
     startRaw(false);
     onVoiceInputUsedRef.current?.();
-    return () => stop();
+    return () => {
+      autoListenAttemptRef.current = false;
+      if (autoListenRetryTimeoutRef.current) clearTimeout(autoListenRetryTimeoutRef.current);
+      stop();
+    };
     // startRaw/stop are the stable useSpeechInput callbacks (empty dep
     // arrays there) — safe to depend on directly, unlike the local `start`
     // wrapper above, which is a fresh closure every render and would

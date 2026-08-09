@@ -8,6 +8,9 @@ interface SpeechRecognitionResultLike {
 interface SpeechRecognitionEventLike {
   results: ArrayLike<SpeechRecognitionResultLike>;
 }
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+}
 interface SpeechRecognitionLike extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
@@ -15,7 +18,7 @@ interface SpeechRecognitionLike extends EventTarget {
   start(): void;
   stop(): void;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
@@ -70,8 +73,18 @@ export function isSpeechInputSupported(): boolean {
  * starts and ends themselves (a held key, a second click). Pass `false`
  * only for a hands-free "auto-listen" session with no explicit stop
  * trigger of its own, where the browser's own end-of-speech detection is
- * exactly the signal that should end it. */
-export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (finalTranscript: string) => void) {
+ * exactly the signal that should end it.
+ *
+ * `onError`, if given, receives the browser's real error code (e.g.
+ * "not-allowed", "no-speech", "audio-capture") — needed to tell apart a
+ * genuinely denied/unavailable mic from a session that simply never got
+ * permission *decided* in time, which callers auto-starting without a
+ * click (see useEagerMicPermission) need to distinguish for a retry. */
+export function useSpeechInput(
+  onResult: (transcript: string) => void,
+  onEnd?: (finalTranscript: string) => void,
+  onError?: (error: string) => void,
+) {
   const [listening, setListening] = useState(false);
   const [supported] = useState(isSpeechInputSupported);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -79,6 +92,8 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
   onResultRef.current = onResult;
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   const lastTranscriptRef = useRef("");
 
   useEffect(() => {
@@ -118,10 +133,11 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
       lastTranscriptRef.current = transcript;
       onResultRef.current(transcript);
     };
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
       if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       setListening(false);
+      onErrorRef.current?.(event.error);
     };
     recognition.onend = () => {
       if (recognitionRef.current !== recognition) return;

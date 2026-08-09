@@ -191,16 +191,46 @@ function ApprovalVoicePrompt({
   onVoiceInputUsed?: () => void;
 }) {
   const [heard, setHeard] = useState("");
-  const { supported, listening, start, stop } = useSpeechInput(setHeard, (finalTranscript) => {
-    if (AFFIRMATIVE.test(finalTranscript)) onApprove();
-  });
+  // Auto-listen retry state — see the onError callback below. Mirrors
+  // VoiceSubmitField's same fix for the same underlying race: the eager
+  // permission dialog from page load may not be answered yet the instant
+  // this effect fires with no fresh user gesture of its own.
+  const autoListenAttemptRef = useRef(false);
+  const autoListenRetriesRef = useRef(0);
+  const autoListenRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { supported, listening, start, stop } = useSpeechInput(
+    setHeard,
+    (finalTranscript) => {
+      autoListenAttemptRef.current = false;
+      if (AFFIRMATIVE.test(finalTranscript)) onApprove();
+    },
+    (_errorCode) => {
+      if (!autoListenAttemptRef.current) return;
+      autoListenAttemptRef.current = false;
+      if (autoListenRetriesRef.current < 2) {
+        autoListenRetriesRef.current += 1;
+        autoListenRetryTimeoutRef.current = setTimeout(() => {
+          autoListenAttemptRef.current = true;
+          setHeard("");
+          start(false);
+        }, 1200);
+      }
+    },
+  );
 
   useEffect(() => {
     if (!active || !supported) return;
+    autoListenRetriesRef.current = 0;
+    autoListenAttemptRef.current = true;
     setHeard("");
     start(false); // hands-free — ends on the browser's own end-of-speech detection
     onVoiceInputUsed?.();
-    return () => stop();
+    return () => {
+      autoListenAttemptRef.current = false;
+      if (autoListenRetryTimeoutRef.current) clearTimeout(autoListenRetryTimeoutRef.current);
+      stop();
+    };
     // start/stop are useSpeechInput's own stable callbacks (empty dep
     // arrays there), safe to depend on directly.
   }, [active, supported, start, stop, onVoiceInputUsed]);
