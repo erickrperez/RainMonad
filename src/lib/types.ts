@@ -98,13 +98,7 @@ export interface TranscriptEntry {
 export interface RunState {
   taskId: string;
   taskDescription: string;
-  demoMode: boolean;
   stepIndex: number;
-  /** Position in the scripted lunch sequence, independent of `stepIndex` — an
-   * injected turn consumes a stepIndex slot but must NOT advance this, or
-   * the scripted purchase it interrupted would be skipped rather than
-   * resumed on the next turn. */
-  scriptedIndex: number;
   finished: boolean;
   summary?: string;
   hasPendingInjection: boolean;

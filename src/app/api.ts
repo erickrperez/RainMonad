@@ -5,7 +5,6 @@ export interface StartRunArgs {
   budgetCents: number;
   categoryCaps: CategoryCap[];
   expiresInSeconds: number;
-  demoMode: boolean;
   approvalMode: boolean;
 }
 

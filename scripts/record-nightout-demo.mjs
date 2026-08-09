@@ -1,14 +1,15 @@
 // Records the night-out multi-category demo video — the flagship capability
-// added on top of the original lunch demo (record-demo.mjs): per-category
-// on-chain budget caps, cards minted up front per category, a deterministic
-// catalog-driven plan proposal, a human approval gate, and execution across
-// multiple categories in one run. Drives the real app with Playwright, real
-// Claude reasoning (Live agent mode), real Rain sandbox settlements, real
-// on-chain writes — no staged UI, no mocking, same bar as record-demo.mjs.
+// added on top of the original lunch flow: per-category on-chain budget
+// caps, cards minted up front per category, a deterministic catalog-driven
+// plan proposal, a human approval gate, and execution across multiple
+// categories in one run. Drives the real app with Playwright, real Claude
+// reasoning, real Rain sandbox settlements, real on-chain writes — no
+// staged UI, no mocking.
 //
 // Usage: BASE_URL=http://localhost:5173 node scripts/record-nightout-demo.mjs
 // (defaults to http://localhost:5173 — run `npm run dev` in another
-// terminal first, with ANTHROPIC_API_KEY set for Live agent mode.)
+// terminal first, with ANTHROPIC_API_KEY set — every run goes through the
+// real agent, there's no scripted/offline mode.)
 import { chromium } from "playwright";
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -40,8 +41,8 @@ async function main() {
   await page.goto(BASE_URL);
 
   // 1. Configure a multi-category run: dining (default) + drinks + dessert,
-  // each with its own cap, in Live agent mode with approval required — the
-  // most demo-legible combination (real reasoning, human-in-the-loop gate).
+  // each with its own cap, with approval required — real reasoning plus a
+  // human-in-the-loop gate, the most demo-legible combination.
   await page.getByLabel("Task").fill(
     "Plan a fun night out: dinner, drinks, and dessert. Use the plan tool and wait for my approval before spending.",
   );
@@ -55,7 +56,6 @@ async function main() {
   await capInputs.nth(1).fill("30"); // drinks
   await capInputs.nth(2).fill("20"); // dessert
 
-  await page.getByText("Live agent", { exact: true }).click();
   // Approval is on by default (RunSetup's initial state) — leave it checked
   // to show the human-in-the-loop beat.
 
@@ -75,9 +75,9 @@ async function main() {
   console.log("✓ deterministic plan proposed from real catalog data");
   await page.waitForTimeout(1500);
 
-  await page.getByRole("button", { name: /Approve plan/i }).waitFor({ state: "visible", timeout: 30_000 });
+  await page.getByRole("button", { name: /^Approve/i }).waitFor({ state: "visible", timeout: 30_000 });
   await page.waitForTimeout(1000);
-  await page.getByRole("button", { name: /Approve plan/i }).click();
+  await page.getByRole("button", { name: /^Approve/i }).click();
   console.log("✓ plan approved by a human before any money moved");
 
   // 4. execute_plan fires each category line through the real payment

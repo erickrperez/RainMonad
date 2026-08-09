@@ -9,7 +9,6 @@ export interface RunFormValues {
   budgetCents: number;
   categoryCaps: CategoryCap[];
   expiresInSeconds: number;
-  demoMode: boolean;
   approvalMode: boolean;
 }
 
@@ -45,7 +44,6 @@ export function RunSetup({ onRun, submitting }: Props) {
   const [selected, setSelected] = useState<SelectedCategory[]>([{ mcc: 5812, label: "Dining", capDollars: "80" }]);
   const [customMcc, setCustomMcc] = useState("");
   const [expiresInSeconds, setExpiresInSeconds] = useState(7200);
-  const [demoMode, setDemoMode] = useState(true);
   const [approvalMode, setApprovalMode] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
@@ -105,7 +103,6 @@ export function RunSetup({ onRun, submitting }: Props) {
       budgetCents,
       categoryCaps: selected.map((s) => ({ mcc: s.mcc, capCents: capCentsFor(s) })),
       expiresInSeconds,
-      demoMode,
       approvalMode,
     });
   };
@@ -236,63 +233,15 @@ export function RunSetup({ onRun, submitting }: Props) {
         )}
       </div>
 
-      <div className="flex flex-col gap-1">
-        <label className="flex items-center gap-2 text-xs text-text-secondary">
-          <input
-            type="checkbox"
-            className="h-3.5 w-3.5 accent-brand"
-            checked={approvalMode}
-            onChange={(e) => setApprovalMode(e.target.checked)}
-          />
-          Require approval before any purchase or plan executes
-        </label>
-        {approvalMode && demoMode && (
-          <p className="pl-5.5 text-[11px] text-text-tertiary">
-            Only takes effect in Live agent mode — the scripted demo below always runs its fixed sequence
-            unattended.
-          </p>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-2.5">
-        <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Agent mode</span>
-        <div className="flex gap-3">
-          <label
-            className={`flex flex-1 cursor-pointer flex-col gap-1 rounded-lg border p-3.5 transition-colors ${
-              demoMode ? "border-brand/60 bg-brand/[0.06]" : "border-hairline hover:border-hairline-strong"
-            }`}
-          >
-            <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
-              <input
-                type="radio"
-                name="mode"
-                className="h-3.5 w-3.5 accent-brand"
-                checked={demoMode}
-                onChange={() => setDemoMode(true)}
-              />
-              Scripted demo
-            </span>
-            <span className="pl-5.5 text-xs text-text-tertiary">deterministic replay, no API key needed</span>
-          </label>
-          <label
-            className={`flex flex-1 cursor-pointer flex-col gap-1 rounded-lg border p-3.5 transition-colors ${
-              !demoMode ? "border-brand/60 bg-brand/[0.06]" : "border-hairline hover:border-hairline-strong"
-            }`}
-          >
-            <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
-              <input
-                type="radio"
-                name="mode"
-                className="h-3.5 w-3.5 accent-brand"
-                checked={!demoMode}
-                onChange={() => setDemoMode(false)}
-              />
-              Live agent
-            </span>
-            <span className="pl-5.5 text-xs text-text-tertiary">real Claude reasoning, real tool calls</span>
-          </label>
-        </div>
-      </div>
+      <label className="flex items-center gap-2 text-xs text-text-secondary">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 accent-brand"
+          checked={approvalMode}
+          onChange={(e) => setApprovalMode(e.target.checked)}
+        />
+        Require approval before any purchase or plan executes
+      </label>
 
       <button
         type="submit"

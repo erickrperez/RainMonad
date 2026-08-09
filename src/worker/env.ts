@@ -19,7 +19,6 @@ export interface Env {
   USDC_ADDRESS: string;
   RAIN_BASE_URL: string;
   RAIN_LIVE_MINT: string;
-  DEMO_MODE: string;
   ROUTER_LOCAL_PREBLOCK: string;
   LEDGER_CONTRACT_ADDRESS: string;
   LEDGER_DEPLOY_BLOCK: string;

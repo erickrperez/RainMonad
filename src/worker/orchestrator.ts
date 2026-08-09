@@ -1,11 +1,11 @@
-// Wires agent.ts / demo-mode.ts to the router and the LedgerRoom DO. Each
-// exported function here is one Workers invocation (PRD §23.4: one LLM
-// turn, one router action, one receipt per request).
+// Wires agent.ts to the router and the LedgerRoom DO. Each exported
+// function here is one Workers invocation (PRD §23.4: one LLM turn, one
+// router action, one receipt per request). Every run goes through the
+// real Anthropic API — there is no scripted/offline replay path.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Env } from "./env.ts";
 import { PolicyLedgerClient } from "./chain/ledger.ts";
 import { routeIntent, mintCategoryCards, type RouterDeps } from "./router.ts";
-import { getNextDemoStep } from "./demo-mode.ts";
 import * as rainLive from "./rain/client.ts";
 import * as rainFixtures from "./rain/fixtures.ts";
 import {
@@ -131,7 +131,6 @@ export async function startRun(
     budgetCents: number;
     categoryCaps: CategoryCap[];
     expiresInSeconds: number;
-    demoMode: boolean;
     approvalMode: boolean;
   },
 ): Promise<void> {
@@ -179,7 +178,6 @@ export async function startRun(
   await room.initRun({
     taskId: args.taskId,
     taskDescription: args.taskDescription,
-    demoMode: args.demoMode,
     approvalMode: args.approvalMode,
   });
 }
@@ -400,27 +398,6 @@ async function stepRunLocked(
     return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
   }
 
-  if (runState.demoMode) {
-    const wasInjected = runState.hasPendingInjection;
-    const step = getNextDemoStep(runState.scriptedIndex, wasInjected);
-    if (wasInjected) await room.consumeInjection();
-
-    if (step.kind === "finish") {
-      await room.appendTranscript("assistant", step.summary);
-      await room.markFinished(step.summary);
-      return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
-    }
-    await room.appendTranscript("assistant", step.assistantText);
-    await routeIntent(routerDeps, step.intent);
-    await room.advanceStep();
-    await room.resetStepFailures();
-    // An injected turn consumes a step but must not consume the scripted
-    // sequence's next slot — otherwise injecting early skips a real step.
-    if (!wasInjected) await room.advanceScriptedStep();
-    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
-  }
-
-  // Real agent mode.
   const systemPrompt = buildSystemPrompt({
     taskDescription: runState.taskDescription,
     budgetCents: projection.policy.budgetCents,

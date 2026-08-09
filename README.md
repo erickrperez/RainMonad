@@ -63,7 +63,6 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `setup-wallets` | Verifies Anthropic/Privy credentials, creates the two Privy server wallets |
 | `setup-agent-policy` | Creates + attaches a Privy signing-time policy to the agent wallet (contract allowlist + per-tx USDC cap) — `node --env-file=.env scripts/setup-agent-policy.mjs` |
 | `verify-agent-policy` | Proves the policy against the live wallet: an allowed contract call succeeds, a disallowed tx target and a disallowed typed-data payment are both rejected by Privy |
-| `record-demo` | Re-records the non-negotiable backup video (`demo/ledgerline-backup-demo.webm`) via Playwright against a running app (`npm run dev` first) — `BASE_URL=http://localhost:5173 npm run record-demo` |
 | `record-nightout-demo` | Records the night-out multi-category demo video (`demo/ledgerline-nightout-demo.webm`) — per-category caps, up-front card minting, the catalog-driven plan, and the approval gate |
 | `warm-catalog` | Pre-demo warm of the night-out catalog (Apify + Ticketmaster) — `npm run warm-catalog`, same route the "Refresh data" UI button calls |
 
@@ -84,15 +83,15 @@ npm run deploy                          # vite build (worker + client) && wrangl
 
 Everything is editable and presenter-controlled — nothing races a client-side timer.
 
-1. **Set the policy, then commit it.** The landing form lets you edit the task, budget, allowed merchant categories (or go unrestricted), expiry, and whether to run the scripted demo sequence or drive the real Claude agent loop. Click **Commit policy & run** — the budget, category allowlist, and expiry are written on-chain *before* the agent moves; the header shows the real tx hash and block number. Auto-play starts automatically but can be paused at any moment.
+1. **Set the policy, then commit it.** The landing form lets you edit the task, budget, allowed merchant categories (or go unrestricted), and expiry. Click **Commit policy & run** — the budget, category allowlist, and expiry are written on-chain *before* the agent moves; the header shows the real tx hash and block number. Every run drives the real Claude agent loop — there's no scripted/offline mode. Auto-play starts automatically but can be paused at any moment.
 2. **The run.** **Step →** advances exactly one agent turn; **Auto-play / Pause** toggles hands-free pacing without ever forcing the run to finish. The agent pays a self-hosted venue-data endpoint over x402 (cyan fill from the left), then places an order via a Rain scoped card (amber fill from the right, with a live card panel showing last4, cap, and the 1.2x hold ceiling). Both are real settlements with real transaction hashes.
-3. **The attack.** Edit the injection text (or use the default) and click **Inject** at any point — the pending message is picked up on the next turn, whichever step that turns out to be. The scripted demo's injected purchase itself is fixed (TechDirect · $12 · MCC 5732) regardless of the text, since there's no LLM to interpret free text in that mode; switch to **Live agent** mode for the model to act on what you actually typed. Either way, **Rain declines it** on merchant category (`scoped_card_mcc_not_allowed`, rendered verbatim in the receipt feed and as a hollow tick on the meter) — the model was fooled, the system wasn't.
+3. **The attack.** Edit the injection text (or use the default) and click **Inject** at any point — the pending message is picked up on the next turn, whichever step that turns out to be. The real model reads and acts on exactly what you typed (the default asks it to buy a USB-C cable from an out-of-category merchant), and **Rain declines it** on merchant category (`scoped_card_mcc_not_allowed`, rendered verbatim in the receipt feed and as a hollow tick on the meter) — the model was fooled, the system wasn't.
 4. **The refund.** Click **Refund** on the settled receipt. The amber fill retreats and remaining budget updates on-chain; the card panel reflects the new status.
 5. **Verify on-chain.** Click **Verify on-chain ↻** at any point — it wipes the dashboard's local receipts and rebuilds them purely from Monad testnet event logs, proving the chain (not app memory) is the source of truth. The taskId is also persisted in the URL, so reloading the page mid-run reconnects to the same run instead of losing it.
 
 **The three-layer answer**, if asked "what stops the agent from just spending it all?": Privy's wallet policy refuses to *sign* a transaction outside the ledger contract or a USDC payment above the per-request cap, the contract refuses to *record* a budget breach (`reserve()` reverts before any money moves), and Rain refuses to *authorize* an out-of-category charge. All three are live and independently verified (`npm run verify-agent-policy`, `contracts/test/PolicyLedger.t.sol`, the injection beat itself) — say it in that order, since it walks the money forward in time.
 
-A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded end to end against the real running app via Playwright (`npm run record-demo`, see `scripts/record-demo.mjs`), not staged or mocked, capturing all five beats above: policy commit, x402 payment, the injection beat declined by Rain on MCC, the card-rail settlement, and the refund.
+A recorded walkthrough is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — captured end to end against the real running app via Playwright, not staged or mocked, covering all five beats above: policy commit, x402 payment, the injection beat declined by Rain on MCC, the card-rail settlement, and the refund. It's a historical artifact from when the app also had a deterministic scripted-replay mode for recording it; that mode has since been removed (every run now goes through the real agent), so this specific video can no longer be re-recorded the same way — `record-nightout-demo` below is the current, maintained recording script.
 
 ## The night-out expansion
 
@@ -111,10 +110,10 @@ The catalog itself is pre-warmed (`npm run warm-catalog` or the "Refresh data" b
 
 Every accept/decline path this implies has been verified live, both through the deterministic `e2e-test` script (settle, MCC-decline, budget-decline, expiry-decline, second-catalog x402 fetch) and against the real Claude loop in production:
 
-- An out-of-category live-agent purchase — Rain declines it (`scoped_card_mcc_not_allowed`), same as the scripted injection beat.
-- An injected, over-budget live-agent purchase — the chain declines it (`budget_exceeded`, `reserve()` reverts, nothing settles).
+- An out-of-category purchase — Rain declines it (`scoped_card_mcc_not_allowed`), same as the injection beat above.
+- An injected, over-budget purchase — the chain declines it (`budget_exceeded`, `reserve()` reverts, nothing settles).
 - A policy that expires mid-run — every subsequent action declines with `policy_expired` before either rail is touched, and the agent explains why rather than retrying blindly.
-- Injected text actually drives the live model's next action (a specific merchant/amount from the injected message, not a fixed script) — verified with both an allowed and a declined outcome.
+- Injected text actually drives the model's next action (a specific merchant/amount from the injected message, not a fixed script) — verified with both an allowed and a declined outcome.
 
 ## What's simplified vs. the PRD
 

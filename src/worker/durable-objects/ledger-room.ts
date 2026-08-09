@@ -88,6 +88,11 @@ export class LedgerRoom extends DurableObject<Env> {
           id INTEGER PRIMARY KEY CHECK (id = 0),
           task_id TEXT NOT NULL,
           task_description TEXT NOT NULL,
+          -- demo_mode/scripted_index: legacy columns from the removed
+          -- scripted/offline replay mode (every run now goes through the
+          -- real Anthropic API) — kept in the schema, always written 0,
+          -- rather than dropped, since there's no live need to migrate
+          -- already-existing rows.
           demo_mode INTEGER NOT NULL,
           step_index INTEGER NOT NULL DEFAULT 0,
           scripted_index INTEGER NOT NULL DEFAULT 0,
@@ -282,15 +287,17 @@ export class LedgerRoom extends DurableObject<Env> {
   async initRun(args: {
     taskId: string;
     taskDescription: string;
-    demoMode: boolean;
     approvalMode: boolean;
   }): Promise<void> {
+    // demo_mode is a legacy NOT NULL column (scripted/offline replay was
+    // removed — every run now goes through the real Anthropic API) — kept
+    // in the schema rather than dropped (no live need to migrate existing
+    // rows), always written 0.
     this.ctx.storage.sql.exec(
       `INSERT OR REPLACE INTO run_state (id, task_id, task_description, demo_mode, step_index, finished, summary, pending_injection, approval_mode)
-       VALUES (0, ?, ?, ?, 0, 0, NULL, NULL, ?)`,
+       VALUES (0, ?, ?, 0, 0, 0, NULL, NULL, ?)`,
       args.taskId,
       args.taskDescription,
-      args.demoMode ? 1 : 0,
       args.approvalMode ? 1 : 0,
     );
     await this.broadcast();
@@ -459,11 +466,6 @@ export class LedgerRoom extends DurableObject<Env> {
     await this.broadcast();
   }
 
-  /** Advances only the scripted-sequence pointer — never call this for a turn that consumed an injection. */
-  async advanceScriptedStep(): Promise<void> {
-    this.ctx.storage.sql.exec("UPDATE run_state SET scripted_index = scripted_index + 1 WHERE id = 0");
-  }
-
   // --- Step serialization + failure guard ---
   //
   // A DO instance can have multiple concurrent requests in flight — nothing
@@ -550,9 +552,7 @@ export class LedgerRoom extends DurableObject<Env> {
       .exec<{
         task_id: string;
         task_description: string;
-        demo_mode: number;
         step_index: number;
-        scripted_index: number;
         finished: number;
         summary: string | null;
         pending_injection: string | null;
@@ -570,9 +570,7 @@ export class LedgerRoom extends DurableObject<Env> {
     return {
       taskId: row.task_id,
       taskDescription: row.task_description,
-      demoMode: row.demo_mode === 1,
       stepIndex: row.step_index,
-      scriptedIndex: row.scripted_index,
       finished: row.finished === 1,
       summary: row.summary ?? undefined,
       hasPendingInjection: row.pending_injection !== null,

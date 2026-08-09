@@ -30,6 +30,18 @@ export function useSpeechOutput(transcript: TranscriptEntry[]) {
     });
   }, [transcript, supported]);
 
+  /** Idempotent turn-on, distinct from toggle — used to auto-enable voice
+   * output the moment voice input is used, since a presenter speaking to
+   * the app almost certainly wants to hear it back too. A no-op if
+   * already enabled (never flips it back off, unlike toggle). */
+  const enable = useCallback(() => {
+    setEnabled((prev) => {
+      if (prev) return prev;
+      lastSpokenSeqRef.current = transcript.length > 0 ? transcript[transcript.length - 1]!.seq : 0;
+      return true;
+    });
+  }, [transcript]);
+
   useEffect(() => {
     if (!supported || !enabled) return;
     const unspoken = transcript.filter((t) => t.role === "assistant" && t.seq > lastSpokenSeqRef.current);
@@ -52,5 +64,5 @@ export function useSpeechOutput(transcript: TranscriptEntry[]) {
     };
   }, [supported]);
 
-  return { supported, enabled, toggle, speaking };
+  return { supported, enabled, toggle, enable, speaking };
 }

@@ -30,7 +30,6 @@
     "USDC_ADDRESS": "0x534b2f3A21130d7a60830c2Df862319e593943A3",
     "RAIN_BASE_URL": "https://api-dev.raincards.xyz/v1",
     "RAIN_LIVE_MINT": "true",
-    "DEMO_MODE": "false",
     "ROUTER_LOCAL_PREBLOCK": "false",
     "LEDGER_CONTRACT_ADDRESS": "0x4dd535d7d20da200e37fb2c6fc6513443a85c835",
     "LEDGER_DEPLOY_BLOCK": "52139343"

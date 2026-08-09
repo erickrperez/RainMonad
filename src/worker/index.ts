@@ -97,7 +97,6 @@ app.post("/api/run", async (c) => {
     budgetCents: body.budgetCents,
     categoryCaps: body.categoryCaps,
     expiresInSeconds: body.expiresInSeconds,
-    demoMode: body.demoMode ?? c.env.DEMO_MODE === "true",
     approvalMode: body.approvalMode ?? true,
   });
 

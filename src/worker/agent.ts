@@ -18,10 +18,9 @@ export const AGENT_MODEL = "claude-sonnet-5";
 // consumes one stepIndex slot per plan line, not one for the whole plan —
 // deliberately, since that's the fix for the class of bug the old
 // all-lines-in-one-request execute_plan caused. With up to 6 categories in
-// the catalog plus normal turns for propose_plan/approval/finish (and,
-// separately, this cap is also the demo-mode backstop, well above
-// LUNCH_SEQUENCE's length), 8 was too tight — raised with headroom rather
-// than tuned to the exact worst case.
+// the catalog plus normal turns for propose_plan/approval/finish, 8 was
+// too tight — raised with headroom rather than tuned to the exact worst
+// case.
 export const MAX_AGENT_TURNS = 24;
 
 export const AGENT_TOOLS: Anthropic.Tool[] = [

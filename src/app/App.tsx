@@ -225,7 +225,6 @@ export function App() {
         finished={finished}
         autoPlaying={autoPlaying}
         stepping={stepping}
-        demoMode={projection?.runState?.demoMode ?? true}
         awaitingUserInput={awaitingUserInput}
         awaitingApproval={awaitingApproval}
         onStep={doStep}
@@ -234,6 +233,7 @@ export function App() {
         onApprovePlan={handleApprovePlan}
         onReset={handleReset}
         onResync={() => api.resync(taskId!)}
+        onVoiceInputUsed={speech.enable}
       />
     </main>
   );

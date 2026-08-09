@@ -20,7 +20,6 @@ export interface RunRequestBody {
   budgetCents: number;
   categoryCaps: CategoryCap[];
   expiresInSeconds: number;
-  demoMode?: boolean;
   approvalMode?: boolean;
 }
 
@@ -70,9 +69,6 @@ export function validateRunBody(body: Record<string, unknown>): Result<RunReques
     return { ok: false, error: `expiresInSeconds must be a positive integer up to ${MAX_EXPIRES_SECONDS}` };
   }
 
-  if (body.demoMode !== undefined && typeof body.demoMode !== "boolean") {
-    return { ok: false, error: "demoMode must be a boolean" };
-  }
   if (body.approvalMode !== undefined && typeof body.approvalMode !== "boolean") {
     return { ok: false, error: "approvalMode must be a boolean" };
   }
@@ -84,7 +80,6 @@ export function validateRunBody(body: Record<string, unknown>): Result<RunReques
       budgetCents,
       categoryCaps,
       expiresInSeconds,
-      demoMode: body.demoMode as boolean | undefined,
       approvalMode: body.approvalMode as boolean | undefined,
     },
   };

@@ -19,7 +19,6 @@
     "e2e-test": "node --env-file=.env scripts/e2e-test.ts",
     "setup-agent-policy": "node --env-file=.env scripts/setup-agent-policy.mjs",
     "verify-agent-policy": "node --env-file=.env scripts/verify-agent-policy.ts",
-    "record-demo": "node scripts/record-demo.mjs",
     "record-nightout-demo": "node scripts/record-nightout-demo.mjs",
     "warm-catalog": "node --env-file=.env scripts/warm-catalog.ts"
   },
