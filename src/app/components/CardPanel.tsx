@@ -155,7 +155,7 @@ function CategoryCardFace({
   return (
     <div>
       <div
-        className={`card-face-texture relative isolate min-h-[170px] overflow-hidden rounded-xl border ${meta.ring} bg-gradient-to-br from-cf-bg-1 via-cf-bg-2 to-cf-bg-3 p-5 transition-colors duration-500`}
+        className={`card-face-texture relative isolate min-h-[170px] overflow-hidden rounded-xl border ${meta.ring} p-5 transition-colors duration-500`}
       >
         <div className={`pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full opacity-20 blur-3xl ${meta.glow}`} />
 
@@ -226,7 +226,7 @@ function SingleCardFace({ receipt }: { receipt: Receipt }) {
   return (
     <div>
       <div
-        className={`card-face-texture relative isolate min-h-[190px] overflow-hidden rounded-xl border ${meta.ring} bg-gradient-to-br from-cf-bg-1 via-cf-bg-2 to-cf-bg-3 p-5 transition-colors duration-500 sm:p-6`}
+        className={`card-face-texture relative isolate min-h-[190px] overflow-hidden rounded-xl border ${meta.ring} p-5 transition-colors duration-500 sm:p-6`}
       >
         <div className={`pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full opacity-20 blur-3xl ${meta.glow}`} />
 

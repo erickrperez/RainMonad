@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSpeechInput } from "../hooks/useSpeechInput.ts";
 
 interface Props {
   hasActiveRun: boolean;
@@ -42,6 +43,8 @@ export function Controls({
   onResync,
 }: Props) {
   const [injectText, setInjectText] = useState(DEFAULT_INJECT_TEXT);
+  const { supported: speechSupported, listening, start: startListening, stop: stopListening } =
+    useSpeechInput(setInjectText);
   const [resyncStatus, setResyncStatus] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
   const [injecting, setInjecting] = useState(false);
@@ -135,11 +138,37 @@ export function Controls({
             onChange={(e) => setInjectText(e.target.value)}
             disabled={finished}
             placeholder={
-              awaitingUserInput && !awaitingApproval
-                ? "Answer the agent's question…"
-                : "Write a hostile instruction to inject mid-run…"
+              listening
+                ? "Listening…"
+                : awaitingUserInput && !awaitingApproval
+                  ? "Answer the agent's question…"
+                  : "Write a hostile instruction to inject mid-run…"
             }
           />
+          {speechSupported && (
+            <button
+              type="button"
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                listening
+                  ? "border-declined/60 text-declined"
+                  : "border-hairline text-text-secondary hover:border-hairline-strong hover:text-text-primary"
+              }`}
+              onClick={() => (listening ? stopListening() : startListening())}
+              disabled={finished}
+              aria-label={listening ? "Stop voice input" : "Speak instead of typing"}
+              title={listening ? "Stop voice input" : "Speak instead of typing"}
+            >
+              {listening ? (
+                <span className="h-2 w-2 animate-pulse rounded-full bg-current" />
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+                  <path d="M19 10v2a7 7 0 01-14 0v-2" />
+                  <path d="M12 19v4M8 23h8" />
+                </svg>
+              )}
+            </button>
+          )}
           <button
             className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
             onClick={handleInject}

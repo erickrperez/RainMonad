@@ -307,9 +307,16 @@ select:focus-visible {
   }
 }
 
-/* Card face: faint diagonal mesh + grain-like texture — the card is
-   always the fixed dark cf-* palette, so a light sheen overlay reads
-   correctly in both app themes. */
+/* Card face: fixed dark cf-* palette plus a faint sheen overlay, as ONE
+   background-image with every layer comma-separated (including the base
+   gradient), not split across this rule and a separate Tailwind gradient
+   utility class. This class used to sit outside any layer while the
+   Tailwind gradient utilities live in the utilities layer — unlayered
+   rules always win over layered ones, so this rule's background-image was
+   silently replacing the utilities' gradient outright rather than
+   overlaying it, leaving the card transparent aside from this faint
+   texture. Invisible in dark mode by coincidence (the dark page behind it
+   showed through); a washed-out white card in light mode. */
 .card-face-texture {
   background-image:
     radial-gradient(120% 140% at 8% 0%, rgb(255 255 255 / 0.07), transparent 55%),
@@ -320,5 +327,6 @@ select:focus-visible {
       rgb(255 255 255 / 0.015) 1px,
       transparent 1px,
       transparent 3px
-    );
+    ),
+    linear-gradient(135deg, var(--color-cf-bg-1), var(--color-cf-bg-2) 50%, var(--color-cf-bg-3));
 }
