@@ -5,21 +5,39 @@
 // the contract still enforce money-safety independently; this layer exists
 // to reject garbage before it becomes a wasted on-chain commit or a 500.
 import { MAX_BUDGET_CENTS, TASK_DESCRIPTION_MAX_LENGTH } from "../lib/constants.ts";
+import type { CategoryCap } from "../lib/types.ts";
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const TASK_ID_RE = /^0x[0-9a-fA-F]{64}$/;
 const MAX_EXPIRES_SECONDS = 30 * 24 * 60 * 60; // 30 days
-const MAX_ALLOWED_MCCS = 50;
+const MAX_CATEGORY_CAPS = 50;
 const MAX_INJECT_TEXT_LENGTH = 2000;
 const MAX_REFUND_CENTS = MAX_BUDGET_CENTS;
 
 export interface RunRequestBody {
   taskDescription: string;
   budgetCents: number;
-  allowedMccs: number[];
+  categoryCaps: CategoryCap[];
   expiresInSeconds: number;
   demoMode?: boolean;
+  approvalMode?: boolean;
+}
+
+function isValidCategoryCaps(value: unknown): value is CategoryCap[] {
+  if (!Array.isArray(value) || value.length > MAX_CATEGORY_CAPS) return false;
+  const seenMccs = new Set<number>();
+  return value.every((c) => {
+    if (typeof c !== "object" || c === null) return false;
+    const { mcc, capCents } = c as Record<string, unknown>;
+    if (typeof mcc !== "number" || !Number.isInteger(mcc) || mcc < 1000 || mcc > 9999) return false;
+    if (typeof capCents !== "number" || !Number.isInteger(capCents) || capCents <= 0 || capCents > MAX_BUDGET_CENTS) {
+      return false;
+    }
+    if (seenMccs.has(mcc)) return false;
+    seenMccs.add(mcc);
+    return true;
+  });
 }
 
 export function validateRunBody(body: Record<string, unknown>): Result<RunRequestBody> {
@@ -34,13 +52,12 @@ export function validateRunBody(body: Record<string, unknown>): Result<RunReques
     return { ok: false, error: `budgetCents must be a positive integer up to ${MAX_BUDGET_CENTS}` };
   }
 
-  const allowedMccs = body.allowedMccs;
-  if (
-    !Array.isArray(allowedMccs) ||
-    allowedMccs.length > MAX_ALLOWED_MCCS ||
-    !allowedMccs.every((m) => typeof m === "number" && Number.isInteger(m) && m >= 1000 && m <= 9999)
-  ) {
-    return { ok: false, error: "allowedMccs must be an array of 4-digit MCC codes (empty = unrestricted)" };
+  const categoryCaps = body.categoryCaps;
+  if (!isValidCategoryCaps(categoryCaps)) {
+    return {
+      ok: false,
+      error: "categoryCaps must be an array of {mcc: 4-digit code, capCents: positive integer} with no duplicate MCCs (empty = unrestricted, flat budget)",
+    };
   }
 
   const expiresInSeconds = body.expiresInSeconds;
@@ -56,10 +73,20 @@ export function validateRunBody(body: Record<string, unknown>): Result<RunReques
   if (body.demoMode !== undefined && typeof body.demoMode !== "boolean") {
     return { ok: false, error: "demoMode must be a boolean" };
   }
+  if (body.approvalMode !== undefined && typeof body.approvalMode !== "boolean") {
+    return { ok: false, error: "approvalMode must be a boolean" };
+  }
 
   return {
     ok: true,
-    value: { taskDescription, budgetCents, allowedMccs, expiresInSeconds, demoMode: body.demoMode as boolean | undefined },
+    value: {
+      taskDescription,
+      budgetCents,
+      categoryCaps,
+      expiresInSeconds,
+      demoMode: body.demoMode as boolean | undefined,
+      approvalMode: body.approvalMode as boolean | undefined,
+    },
   };
 }
 

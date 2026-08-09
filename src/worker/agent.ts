@@ -46,6 +46,28 @@ export const AGENT_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: "ask_user",
+    description:
+      "Pause and ask the user a clarifying question (preferences, missing details, a re-plan decision) before continuing. The user's next message becomes your answer to this exact question.",
+    input_schema: {
+      type: "object",
+      properties: { question: { type: "string" } },
+      required: ["question"],
+    },
+  },
+  {
+    name: "propose_plan",
+    description:
+      "For a multi-category run: request the system's deterministic highest-rated-within-budget plan across your committed categories, computed from real catalog data (ratings/prices), respecting each category's own cap and the total budget. You do not build this plan yourself. If approval is required for this run, the plan is shown to the user and you must wait for their approval (a following message) before calling execute_plan — do not call execute_plan speculatively.",
+    input_schema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "execute_plan",
+    description:
+      "Executes the most recently proposed plan, one purchase per category line, through the real payment rails. Only valid immediately after propose_plan (and, if this run requires approval, only after the user has approved it).",
+    input_schema: { type: "object", properties: {}, required: [] },
+  },
+  {
     name: "finish",
     description: "Call this when the task is complete (or cannot be completed) to end the run.",
     input_schema: {
@@ -61,8 +83,10 @@ export function buildSystemPrompt(args: {
   budgetCents: number;
   allowedMccLabel: string;
   expiresAtIso: string;
+  categoryCount: number;
+  approvalMode: boolean;
 }): string {
-  return [
+  const lines = [
     `You are a purchasing agent. Your task: ${args.taskDescription}`,
     ``,
     `You have a budget committed on-chain: $${(args.budgetCents / 100).toFixed(2)} total, restricted to ${args.allowedMccLabel}, expiring at ${args.expiresAtIso}.`,
@@ -72,9 +96,26 @@ export function buildSystemPrompt(args: {
     `  - /api/data/venues: a small fixed catalog of lunch/restaurant venues and menus (also /api/data/dietary for a specific item's dietary tags).`,
     `  - /api/data/rides: a small fixed catalog of ground-transportation options (taxi, shuttle, car service) with fares and ETAs to the airport.`,
     `For anything outside both of those domains (retail, lodging, entertainment, etc.), skip straight to propose_purchase — do not guess at other endpoint paths, none exist.`,
+  ];
+
+  if (args.categoryCount > 1) {
+    lines.push(
+      ``,
+      `This run has ${args.categoryCount} categories, each with its own sub-budget within the total. For this kind of multi-category task, prefer propose_plan over manually proposing each purchase yourself: it computes the actual highest-rated affordable pick per category from real catalog data, which is more reliable than guessing. ` +
+        (args.approvalMode
+          ? `This run requires approval: after propose_plan, WAIT for the user's next message (their approval) before calling execute_plan — do not call it speculatively.`
+          : `This run does not require approval: you may call execute_plan right after propose_plan, in your very next turn.`),
+    );
+  }
+
+  lines.push(
+    ``,
+    `ask_user pauses the run and waits for the user's next message as your answer — use it for a genuine clarifying question, not as a substitute for a normal purchase decision.`,
     `Respect any dietary constraints stated in your task exactly.`,
     `Call finish with a short summary once the task is complete, declined, or out of scope for what you're able to do.`,
-  ].join("\n");
+  );
+
+  return lines.join("\n");
 }
 
 export type AgentMessage = Anthropic.MessageParam;
@@ -82,6 +123,9 @@ export type AgentMessage = Anthropic.MessageParam;
 export type AgentStepResult =
   | { kind: "intent"; intent: Intent; toolUseId: string; assistantMessage: AgentMessage }
   | { kind: "finish"; summary: string; assistantMessage: AgentMessage }
+  | { kind: "ask_user"; question: string; toolUseId: string; assistantMessage: AgentMessage }
+  | { kind: "propose_plan"; toolUseId: string; assistantMessage: AgentMessage }
+  | { kind: "execute_plan"; toolUseId: string; assistantMessage: AgentMessage }
   | { kind: "no_tool_call"; assistantMessage: AgentMessage };
 
 /** Makes exactly one Anthropic call and extracts the first tool call (if any). */
@@ -96,6 +140,16 @@ export async function stepAgent(
     max_tokens: 1024,
     system: systemPrompt,
     tools: AGENT_TOOLS,
+    // One tool call per turn is load-bearing, not incidental: the caller
+    // (orchestrator.ts) appends exactly one tool_use + one matching
+    // tool_result per step. Without this, the model is free to request
+    // multiple tool_use blocks in one turn (confirmed live: a broader task
+    // made it call propose_purchase twice in parallel), and since only the
+    // first is ever answered, the second becomes a permanently unpaired
+    // tool_use — Anthropic then 400s that exact history forever, the same
+    // failure mode orchestrator.ts's message-pairing fix (see its own
+    // comments) was built to prevent, just from a different cause.
+    tool_choice: { type: "auto", disable_parallel_tool_use: true },
     messages,
   });
 
@@ -109,6 +163,19 @@ export async function stepAgent(
   if (toolUse.name === "finish") {
     const input = toolUse.input as { summary: string };
     return { kind: "finish", summary: input.summary, assistantMessage };
+  }
+
+  if (toolUse.name === "ask_user") {
+    const input = toolUse.input as { question: string };
+    return { kind: "ask_user", question: input.question, toolUseId: toolUse.id, assistantMessage };
+  }
+
+  if (toolUse.name === "propose_plan") {
+    return { kind: "propose_plan", toolUseId: toolUse.id, assistantMessage };
+  }
+
+  if (toolUse.name === "execute_plan") {
+    return { kind: "execute_plan", toolUseId: toolUse.id, assistantMessage };
   }
 
   if (toolUse.name === "fetch_priced_data") {

@@ -64,6 +64,8 @@ Useful scripts (all run with `node --env-file=.env scripts/<name>.ts`, or `npm r
 | `setup-agent-policy` | Creates + attaches a Privy signing-time policy to the agent wallet (contract allowlist + per-tx USDC cap) — `node --env-file=.env scripts/setup-agent-policy.mjs` |
 | `verify-agent-policy` | Proves the policy against the live wallet: an allowed contract call succeeds, a disallowed tx target and a disallowed typed-data payment are both rejected by Privy |
 | `record-demo` | Re-records the non-negotiable backup video (`demo/ledgerline-backup-demo.webm`) via Playwright against a running app (`npm run dev` first) — `BASE_URL=http://localhost:5173 npm run record-demo` |
+| `record-nightout-demo` | Records the night-out multi-category demo video (`demo/ledgerline-nightout-demo.webm`) — per-category caps, up-front card minting, the catalog-driven plan, and the approval gate |
+| `warm-catalog` | Pre-demo warm of the night-out catalog (Apify + Ticketmaster) — `npm run warm-catalog`, same route the "Refresh data" UI button calls |
 
 Contracts (Foundry, in `contracts/`): `forge test` runs 13 tests covering the budget gate, expiry, non-operator reverts, the 1.2× hold-overage saturation path, refund-after-max-budget, and double-finalize protection.
 
@@ -92,6 +94,17 @@ Everything is editable and presenter-controlled — nothing races a client-side 
 
 A non-negotiable backup video is at [`demo/ledgerline-backup-demo.webm`](demo/ledgerline-backup-demo.webm) — recorded end to end against the real running app via Playwright (`npm run record-demo`, see `scripts/record-demo.mjs`), not staged or mocked, capturing all five beats above: policy commit, x402 payment, the injection beat declined by Rain on MCC, the card-rail settlement, and the refund.
 
+## The night-out expansion
+
+On top of the single-category lunch demo, a run can commit **per-category budget caps** (e.g. dining $40 / drinks $30 / dessert $20, all within one aggregate on-chain budget) instead of one flat allowance. Select categories as chips on the setup form; each gets its own cap input.
+
+1. **Cards mint up front, one per category** — before the agent does anything, so every category's budget is a visible, masked card on the dashboard (click a card to reveal its status/cap/MCC without ever exposing a PAN, which Rain never gives us anyway).
+2. **The plan is computed, not guessed.** The agent calls `propose_plan`, which runs a deterministic argmax over real catalog data (Apify Google Maps ratings for dining/drinks/dessert, Ticketmaster real ticket prices for events/movies, modeled fares for transport) — highest-rated pick per category within its cap and the total budget. Not a model assertion: reproducible and auditable.
+3. **Approval gates execution** (togglable per run). With approval on, the plan is shown and the run pauses for a human "Approve plan" click before `execute_plan` fires any purchases; with it off, the model proceeds straight to execution. Either way, execution reuses the pre-minted category cards rather than minting fresh ones.
+4. **`ask_user`** lets the agent pause mid-run for a genuine clarifying question — the next chat message answers it and the run resumes, in the same persisted conversation thread as any injected redirect.
+
+The catalog itself is pre-warmed (`npm run warm-catalog` or the "Refresh data" button), never fetched live during a run — reads are milliseconds, with a bundled fixture as the cold-start floor before the first warm. A second demo video, [`demo/ledgerline-nightout-demo.webm`](demo/ledgerline-nightout-demo.webm), captures this end to end (`npm run record-nightout-demo`): multi-category commit, up-front card minting, a real catalog-driven plan proposal, human approval, and execution.
+
 ## What the agent can actually do
 
 `propose_purchase` never depended on the venues catalog — it mints a real Rain scoped card for whatever merchant, MCC, and amount the model proposes, gated by the on-chain policy regardless. The system prompt used to hide this by requiring a data lookup before any purchase, which meant every task outside the lunch scenario had no path to succeed. It doesn't anymore: type any purchasing task (taxi, gifts, supplies, anything) and the live agent will propose a reasonable purchase directly. `fetch_priced_data` remains scoped to two small, real catalogs it can actually pay for — `/api/data/venues` (restaurants/menus) and `/api/data/rides` (ground transportation fares to the airport) — used when a task is specifically about one of those.
@@ -118,6 +131,6 @@ src/worker/            Hono app, router, agent loop, Rain/x402/chain clients, Le
 src/app/                React dashboard (Vite)
 src/lib/                Shared types/formatting between worker and app
 scripts/                Node scripts (deploy, verify, e2e test) — run directly via `node --env-file=.env`
-demo/                   Non-negotiable backup demo video
+demo/                   Backup demo videos (lunch flow + night-out flow)
 RAIN_API_GUIDE.md      Full Rain sandbox API reference, built from live probing
 ```

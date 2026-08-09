@@ -1,25 +1,29 @@
+import { useState } from "react";
 import { formatCents } from "../../lib/format.ts";
 import { mccLabel } from "../../lib/mcc.ts";
-import type { Receipt } from "../../lib/types.ts";
+import type { Receipt, MintedCard } from "../../lib/types.ts";
 
 interface Props {
   receipts: Receipt[];
-  allowedMccs: number[];
+  mintedCards: MintedCard[];
+  categoryMccs: number[];
 }
+
+type CardStatus = "unused" | "active" | "settled" | "refunded";
 
 // Card-face colors are fixed (cf-*), not the theme-flippable rail tokens —
 // the card art stays rich dark regardless of the app's light/dark mode, the
 // way a real bank app renders card art independent of its own chrome theme.
-const STATUS_META: Record<Receipt["outcome"], { label: string; hint: string; dot: string; ring: string; text: string; glow: string }> = {
-  APPROVED: {
+const STATUS_META: Record<CardStatus, { label: string; hint: string; dot: string; ring: string; text: string; glow: string }> = {
+  unused: {
     label: "Active",
-    hint: "Authorized, awaiting settlement",
+    hint: "Minted up front, not yet spent",
     dot: "bg-cf-success",
     ring: "border-cf-success/40",
     text: "text-cf-success",
     glow: "bg-cf-success",
   },
-  DECLINED: {
+  active: {
     label: "Active",
     hint: "A declined authorization does not cancel a card",
     dot: "bg-cf-success",
@@ -27,7 +31,7 @@ const STATUS_META: Record<Receipt["outcome"], { label: string; hint: string; dot
     text: "text-cf-success",
     glow: "bg-cf-success",
   },
-  SETTLED: {
+  settled: {
     label: "Canceled",
     hint: "Rain cancels the scoped card after settlement",
     dot: "bg-cf-neutral",
@@ -35,7 +39,7 @@ const STATUS_META: Record<Receipt["outcome"], { label: string; hint: string; dot
     text: "text-cf-neutral",
     glow: "bg-cf-neutral",
   },
-  REFUNDED: {
+  refunded: {
     label: "Canceled · Refunded",
     hint: "Settlement amount returned on-chain",
     dot: "bg-cf-refunded",
@@ -46,13 +50,20 @@ const STATUS_META: Record<Receipt["outcome"], { label: string; hint: string; dot
 };
 
 /**
- * The most recently minted scoped card. Rain never echoes a PAN back to us
- * (PRD §7.3.9) — only `last4` — so there is no decrypted card data to leak
- * here even in a screen-share.
+ * Card faces for the run: one per up-front-minted category card if this
+ * policy has per-category caps (findings doc R3/R8 — all minted at
+ * policy-commit time, before any purchase, so they're visible immediately),
+ * or the single most-recently-minted per-purchase card for the original
+ * flat-budget flow, which never pre-mints. Rain never echoes a PAN back to
+ * us (PRD §7.3.9) — only `last4` — so masking here hides nothing we
+ * actually have; reveal shows the non-secret operational detail instead.
  */
-export function CardPanel({ receipts, allowedMccs }: Props) {
-  const latest = [...receipts].reverse().find((r) => r.rail === "CARD" && r.cardLast4);
+export function CardPanel({ receipts, mintedCards, categoryMccs }: Props) {
+  if (mintedCards.length > 0) {
+    return <MultiCardGrid mintedCards={mintedCards} receipts={receipts} />;
+  }
 
+  const latest = [...receipts].reverse().find((r) => r.rail === "CARD" && r.cardLast4);
   return (
     <div className="panel p-6 sm:p-7">
       <h2 className="panel-title mb-6">Scoped card</h2>
@@ -65,16 +76,16 @@ export function CardPanel({ receipts, allowedMccs }: Props) {
           </span>
         </div>
       ) : (
-        <CardFace receipt={latest} />
+        <SingleCardFace receipt={latest} />
       )}
 
       <div className="mt-5 flex flex-wrap gap-1.5">
-        {allowedMccs.length === 0 ? (
+        {categoryMccs.length === 0 ? (
           <span className="rounded-full border border-hairline px-2.5 py-1 text-xs font-medium text-text-secondary">
             Unrestricted
           </span>
         ) : (
-          allowedMccs.map((mcc) => (
+          categoryMccs.map((mcc) => (
             <span
               key={mcc}
               className="mono rounded-full border border-hairline bg-surface-raised px-2.5 py-1 text-xs text-text-secondary"
@@ -88,8 +99,127 @@ export function CardPanel({ receipts, allowedMccs }: Props) {
   );
 }
 
-function CardFace({ receipt }: { receipt: Receipt }) {
-  const meta = STATUS_META[receipt.outcome];
+function matchReceipt(card: MintedCard, receipts: Receipt[]): Receipt | undefined {
+  return [...receipts].reverse().find((r) => r.mcc === card.mcc && r.cardLast4 === card.last4);
+}
+
+function cardStatus(card: MintedCard, receipt: Receipt | undefined): CardStatus {
+  if (!receipt) return "unused";
+  if (receipt.outcome === "SETTLED") return "settled";
+  if (receipt.outcome === "REFUNDED") return "refunded";
+  return "active"; // DECLINED / APPROVED — card stays usable
+}
+
+function MultiCardGrid({ mintedCards, receipts }: { mintedCards: MintedCard[]; receipts: Receipt[] }) {
+  const [revealedId, setRevealedId] = useState<string | null>(null);
+
+  return (
+    <div className="panel p-6 sm:p-7">
+      <h2 className="panel-title mb-6">Category cards</h2>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {mintedCards.map((card) => {
+          const receipt = matchReceipt(card, receipts);
+          const status = cardStatus(card, receipt);
+          return (
+            <button
+              key={card.cardId}
+              type="button"
+              onClick={() => setRevealedId((cur) => (cur === card.cardId ? null : card.cardId))}
+              className="cursor-pointer text-left"
+              aria-pressed={revealedId === card.cardId}
+              aria-label={`${card.categoryKey} card, ending in ${card.last4}, ${STATUS_META[status].label}. Click to ${revealedId === card.cardId ? "hide" : "reveal"} details.`}
+            >
+              <CategoryCardFace card={card} status={status} receipt={receipt} revealed={revealedId === card.cardId} />
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function CategoryCardFace({
+  card,
+  status,
+  receipt,
+  revealed,
+}: {
+  card: MintedCard;
+  status: CardStatus;
+  receipt: Receipt | undefined;
+  revealed: boolean;
+}) {
+  const meta = STATUS_META[status];
+  const holdCeilingCents = Math.round(card.capCents * 1.2);
+
+  return (
+    <div>
+      <div
+        className={`card-face-texture relative isolate min-h-[170px] overflow-hidden rounded-xl border ${meta.ring} bg-gradient-to-br from-cf-bg-1 via-cf-bg-2 to-cf-bg-3 p-5 transition-colors duration-500`}
+      >
+        <div className={`pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full opacity-20 blur-3xl ${meta.glow}`} />
+
+        <div className="relative flex items-start justify-between">
+          <span className="rounded-full border border-cf-hairline bg-cf-bg-3/50 px-2.5 py-1 text-[11px] font-medium capitalize text-cf-text-dim">
+            {card.categoryKey}
+          </span>
+          <span
+            className={`flex items-center gap-1.5 rounded-full border ${meta.ring} bg-cf-bg-3/50 px-2.5 py-1 text-[11px] font-medium ${meta.text}`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+            {meta.label}
+          </span>
+        </div>
+
+        <div className="mono relative mt-6 text-xl font-semibold tracking-[0.16em] text-cf-text/95">
+          •••• •••• •••• {card.last4}
+        </div>
+
+        {!revealed ? (
+          <div className="relative mt-6 flex items-end justify-between">
+            <div>
+              <div className="text-[10px] text-cf-text-dim/80 uppercase tracking-wide">Cap</div>
+              <div className="mono text-sm font-medium text-cf-text">{formatCents(card.capCents)}</div>
+            </div>
+            <div className="text-right text-[10px] text-cf-text-dim/80">Click to reveal</div>
+          </div>
+        ) : (
+          <div className="relative mt-6 space-y-1.5 text-xs">
+            <div className="flex justify-between text-cf-text-dim">
+              <span>MCC</span>
+              <span className="mono text-cf-text">{card.mcc}</span>
+            </div>
+            <div className="flex justify-between text-cf-text-dim">
+              <span>Hold ceiling</span>
+              <span className="mono text-cf-text">{formatCents(holdCeilingCents)}</span>
+            </div>
+            {receipt && (
+              <div className="flex justify-between text-cf-text-dim">
+                <span>{receipt.outcome === "SETTLED" ? "Settled" : receipt.outcome === "REFUNDED" ? "Refunded" : "Last attempt"}</span>
+                <span className="mono text-cf-text">{formatCents(receipt.amountCents)}</span>
+              </div>
+            )}
+            {receipt && (
+              <div className="flex justify-between text-cf-text-dim">
+                <span>Merchant</span>
+                <span className="max-w-[60%] truncate text-cf-text">{receipt.payeeLabel}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-text-tertiary">{meta.hint}</p>
+    </div>
+  );
+}
+
+function SingleCardFace({ receipt }: { receipt: Receipt }) {
+  const meta: (typeof STATUS_META)[CardStatus] =
+    receipt.outcome === "SETTLED"
+      ? STATUS_META.settled
+      : receipt.outcome === "REFUNDED"
+        ? STATUS_META.refunded
+        : STATUS_META.active;
   const holdCeilingCents =
     receipt.cardCapCents !== undefined ? Math.round(receipt.cardCapCents * 1.2) : undefined;
 

@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
-import type { Receipt, Projection, TranscriptEntry, RunState } from "../../lib/types.ts";
+import type { Receipt, Projection, TranscriptEntry, RunState, MintedCard } from "../../lib/types.ts";
 import { PolicyLedgerClient } from "../chain/ledger.ts";
 
 /**
@@ -56,6 +56,19 @@ export class LedgerRoom extends DurableObject<Env> {
         )
       `);
       this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS minted_cards (
+          card_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          mcc INTEGER NOT NULL,
+          category_key TEXT NOT NULL,
+          last4 TEXT NOT NULL,
+          cap_cents INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'unused',
+          using_fixture INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        )
+      `);
+      this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS agent_messages (
           seq INTEGER PRIMARY KEY AUTOINCREMENT,
           content_json TEXT NOT NULL
@@ -65,6 +78,7 @@ export class LedgerRoom extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS transcript (
           seq INTEGER PRIMARY KEY AUTOINCREMENT,
           role TEXT NOT NULL,
+          tone TEXT NOT NULL DEFAULT 'hostile',
           text TEXT NOT NULL,
           created_at INTEGER NOT NULL
         )
@@ -81,7 +95,11 @@ export class LedgerRoom extends DurableObject<Env> {
           summary TEXT,
           pending_injection TEXT,
           stepping_since INTEGER NOT NULL DEFAULT 0,
-          consecutive_failures INTEGER NOT NULL DEFAULT 0
+          consecutive_failures INTEGER NOT NULL DEFAULT 0,
+          approval_mode INTEGER NOT NULL DEFAULT 1,
+          awaiting_user_input INTEGER NOT NULL DEFAULT 0,
+          pending_ask_user_tool_id TEXT,
+          pending_plan_json TEXT
         )
       `);
 
@@ -99,6 +117,18 @@ export class LedgerRoom extends DurableObject<Env> {
         "ALTER TABLE run_state ADD COLUMN scripted_index INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE run_state ADD COLUMN stepping_since INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE run_state ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
+        // v2: allowed_mccs now holds the per-category MCC list (PolicyLedger
+        // v2's categoryMccs — same column, generalized meaning, see
+        // getProjection's categoryMccs mapping below); category_caps adds
+        // each one's cap amount, which v1 never had.
+        "ALTER TABLE policy ADD COLUMN category_caps TEXT NOT NULL DEFAULT '[]'",
+        // Conversational agent (findings doc R5/R6): approval toggle, the
+        // ask_user/plan-approval pause flag, and the last proposed plan.
+        "ALTER TABLE run_state ADD COLUMN approval_mode INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE run_state ADD COLUMN awaiting_user_input INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE run_state ADD COLUMN pending_ask_user_tool_id TEXT",
+        "ALTER TABLE run_state ADD COLUMN pending_plan_json TEXT",
+        "ALTER TABLE transcript ADD COLUMN tone TEXT NOT NULL DEFAULT 'hostile'",
       ];
       for (const migration of migrations) {
         try {
@@ -122,24 +152,72 @@ export class LedgerRoom extends DurableObject<Env> {
     taskId: string;
     operator: string;
     budgetCents: number;
-    allowedMccs: number[];
+    categoryMccs: number[];
+    categoryCaps: { mcc: number; capCents: number }[];
     expiresAt: number;
     intent: string;
     txHash?: string;
     blockNumber?: number;
   }): Promise<void> {
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO policy (task_id, operator, budget_cents, allowed_mccs, expires_at, intent, tx_hash, block_number)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO policy (task_id, operator, budget_cents, allowed_mccs, category_caps, expires_at, intent, tx_hash, block_number)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       policy.taskId,
       policy.operator,
       policy.budgetCents,
-      JSON.stringify(policy.allowedMccs),
+      JSON.stringify(policy.categoryMccs),
+      JSON.stringify(policy.categoryCaps),
       policy.expiresAt,
       policy.intent,
       policy.txHash ?? null,
       policy.blockNumber ?? null,
     );
+    await this.broadcast();
+  }
+
+  // --- Minted cards (up-front per-category card minting, findings doc R3/R8) ---
+
+  async addMintedCard(card: {
+    taskId: string;
+    mcc: number;
+    categoryKey: string;
+    cardId: string;
+    last4: string;
+    capCents: number;
+    usingFixture: boolean;
+  }): Promise<void> {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO minted_cards (card_id, task_id, mcc, category_key, last4, cap_cents, status, using_fixture, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'unused', ?, ?)`,
+      card.cardId,
+      card.taskId,
+      card.mcc,
+      card.categoryKey,
+      card.last4,
+      card.capCents,
+      card.usingFixture ? 1 : 0,
+      Date.now(),
+    );
+    await this.broadcast();
+  }
+
+  /** The unused pre-minted card for this MCC, if one exists — the router
+   * checks this before minting a fresh card, so a purchase in a capped
+   * category reuses its up-front-minted card instead of minting a second
+   * one for the same category. */
+  getUnusedMintedCard(mcc: number): { cardId: string; last4: string; capCents: number; usingFixture: boolean } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ card_id: string; last4: string; cap_cents: number; using_fixture: number }>(
+        "SELECT card_id, last4, cap_cents, using_fixture FROM minted_cards WHERE mcc = ? AND status = 'unused' LIMIT 1",
+        mcc,
+      )
+      .toArray()[0];
+    if (!row) return null;
+    return { cardId: row.card_id, last4: row.last4, capCents: row.cap_cents, usingFixture: row.using_fixture === 1 };
+  }
+
+  async markCardUsed(cardId: string): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE minted_cards SET status = 'used' WHERE card_id = ?", cardId);
     await this.broadcast();
   }
 
@@ -170,15 +248,63 @@ export class LedgerRoom extends DurableObject<Env> {
 
   // --- Agent run state RPC surface ---
 
-  async initRun(args: { taskId: string; taskDescription: string; demoMode: boolean }): Promise<void> {
+  async initRun(args: {
+    taskId: string;
+    taskDescription: string;
+    demoMode: boolean;
+    approvalMode: boolean;
+  }): Promise<void> {
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO run_state (id, task_id, task_description, demo_mode, step_index, finished, summary, pending_injection)
-       VALUES (0, ?, ?, ?, 0, 0, NULL, NULL)`,
+      `INSERT OR REPLACE INTO run_state (id, task_id, task_description, demo_mode, step_index, finished, summary, pending_injection, approval_mode)
+       VALUES (0, ?, ?, ?, 0, 0, NULL, NULL, ?)`,
       args.taskId,
       args.taskDescription,
       args.demoMode ? 1 : 0,
+      args.approvalMode ? 1 : 0,
     );
     await this.broadcast();
+  }
+
+  /** Pauses the run on a pending ask_user question — the next chat message
+   * must be threaded back as this tool_use's tool_result (see
+   * orchestrator.ts's injectMessage), not a fresh user turn. */
+  async setAwaitingAskUser(toolUseId: string): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET awaiting_user_input = 1, pending_ask_user_tool_id = ? WHERE id = 0",
+      toolUseId,
+    );
+    await this.broadcast();
+  }
+
+  /** Pauses the run on an approval-gated plan — distinct from ask_user's
+   * pause (no pending tool_use id: the plan's tool_result was already
+   * given immediately, this pause is purely "don't step again until a
+   * human approves"). */
+  async setAwaitingApproval(): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET awaiting_user_input = 1 WHERE id = 0");
+    await this.broadcast();
+  }
+
+  async clearAwaitingUserInput(): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE run_state SET awaiting_user_input = 0, pending_ask_user_tool_id = NULL WHERE id = 0",
+    );
+    await this.broadcast();
+  }
+
+  async setPendingPlan(plan: unknown): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET pending_plan_json = ? WHERE id = 0", JSON.stringify(plan));
+  }
+
+  getPendingPlan(): unknown | null {
+    const row = this.ctx.storage.sql
+      .exec<{ pending_plan_json: string | null }>("SELECT pending_plan_json FROM run_state WHERE id = 0")
+      .toArray()[0];
+    return row?.pending_plan_json ? JSON.parse(row.pending_plan_json) : null;
+  }
+
+  async clearPendingPlan(): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE run_state SET pending_plan_json = NULL WHERE id = 0");
   }
 
   async getAgentMessages(): Promise<unknown[]> {
@@ -192,10 +318,15 @@ export class LedgerRoom extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO agent_messages (content_json) VALUES (?)", JSON.stringify(content));
   }
 
-  async appendTranscript(role: "assistant" | "user", text: string): Promise<void> {
+  async appendTranscript(
+    role: "assistant" | "user",
+    text: string,
+    tone: "hostile" | "neutral" = "hostile",
+  ): Promise<void> {
     this.ctx.storage.sql.exec(
-      "INSERT INTO transcript (role, text, created_at) VALUES (?, ?, ?)",
+      "INSERT INTO transcript (role, tone, text, created_at) VALUES (?, ?, ?, ?)",
       role,
+      tone,
       text,
       Date.now(),
     );
@@ -304,6 +435,10 @@ export class LedgerRoom extends DurableObject<Env> {
         finished: number;
         summary: string | null;
         pending_injection: string | null;
+        approval_mode: number;
+        awaiting_user_input: number;
+        pending_ask_user_tool_id: string | null;
+        pending_plan_json: string | null;
       }>("SELECT * FROM run_state WHERE id = 0")
       .toArray()[0];
   }
@@ -320,6 +455,10 @@ export class LedgerRoom extends DurableObject<Env> {
       finished: row.finished === 1,
       summary: row.summary ?? undefined,
       hasPendingInjection: row.pending_injection !== null,
+      approvalMode: row.approval_mode === 1,
+      awaitingUserInput: row.awaiting_user_input === 1,
+      pendingAskUserToolId: row.pending_ask_user_tool_id ?? undefined,
+      pendingPlan: row.pending_plan_json ? JSON.parse(row.pending_plan_json) : undefined,
     };
   }
 
@@ -330,6 +469,7 @@ export class LedgerRoom extends DurableObject<Env> {
         operator: string;
         budget_cents: number;
         allowed_mccs: string;
+        category_caps: string;
         expires_at: number;
         intent: string;
         tx_hash: string | null;
@@ -337,6 +477,29 @@ export class LedgerRoom extends DurableObject<Env> {
       }>("SELECT * FROM policy LIMIT 1")
       .toArray()[0];
     if (!policyRow) return null;
+
+    const mintedCards: MintedCard[] = this.ctx.storage.sql
+      .exec<{
+        card_id: string;
+        mcc: number;
+        category_key: string;
+        last4: string;
+        cap_cents: number;
+        status: string;
+        using_fixture: number;
+        created_at: number;
+      }>("SELECT * FROM minted_cards ORDER BY created_at ASC")
+      .toArray()
+      .map((c) => ({
+        mcc: c.mcc,
+        categoryKey: c.category_key,
+        cardId: c.card_id,
+        last4: c.last4,
+        capCents: c.cap_cents,
+        status: c.status as MintedCard["status"],
+        usingFixture: c.using_fixture === 1,
+        createdAt: c.created_at,
+      }));
 
     const receipts = this.ctx.storage.sql
       .exec<{
@@ -372,23 +535,31 @@ export class LedgerRoom extends DurableObject<Env> {
     }
 
     const transcript: TranscriptEntry[] = this.ctx.storage.sql
-      .exec<{ seq: number; role: string; text: string; created_at: number }>(
+      .exec<{ seq: number; role: string; tone: string; text: string; created_at: number }>(
         "SELECT * FROM transcript ORDER BY seq ASC",
       )
       .toArray()
-      .map((t) => ({ seq: t.seq, role: t.role as TranscriptEntry["role"], text: t.text, createdAt: t.created_at }));
+      .map((t) => ({
+        seq: t.seq,
+        role: t.role as TranscriptEntry["role"],
+        tone: t.tone as TranscriptEntry["tone"],
+        text: t.text,
+        createdAt: t.created_at,
+      }));
 
     return {
       policy: {
         taskId: policyRow.task_id,
         operator: policyRow.operator,
         budgetCents: policyRow.budget_cents,
-        allowedMccs: JSON.parse(policyRow.allowed_mccs),
+        categoryMccs: JSON.parse(policyRow.allowed_mccs),
+        categoryCaps: JSON.parse(policyRow.category_caps),
         expiresAt: policyRow.expires_at,
         intent: policyRow.intent,
         txHash: policyRow.tx_hash ?? undefined,
         blockNumber: policyRow.block_number ?? undefined,
       },
+      mintedCards,
       receipts: receipts.map((r) => ({
         seq: r.seq,
         taskId: r.task_id,
@@ -434,7 +605,8 @@ export class LedgerRoom extends DurableObject<Env> {
       taskId,
       operator: policy.operator,
       budgetCents: Number(policy.budgetCents),
-      allowedMccs: policy.allowedMccs,
+      categoryMccs: policy.categoryMccs,
+      categoryCaps: policy.categoryCaps.map((c) => ({ mcc: c.mcc, capCents: Number(c.capCents) })),
       expiresAt: Number(policy.expiresAt),
       intent: policy.intent,
       txHash: policy.txHash,

@@ -58,10 +58,86 @@ export interface RouterDeps {
   fetcher?: typeof fetch;
   /** Persists a receipt into the task's live projection (LedgerRoom DO). */
   onReceipt: (receipt: ReceiptInput) => Promise<void>;
+  /** The unused up-front-minted card for this MCC, if this policy has a
+   * per-category cap on it (findings doc R3/R4.3) — a purchase in a capped
+   * category reuses this card instead of minting a fresh one. */
+  getUnusedMintedCard: (
+    mcc: number,
+  ) => Promise<{ cardId: string; last4: string; capCents: number; usingFixture: boolean } | null>;
+  markCardUsed: (cardId: string) => Promise<void>;
 }
 
 function rainConfig(config: RouterConfig): RainConfig {
   return { baseUrl: config.RAIN_BASE_URL, apiKey: config.RAIN_API_KEY };
+}
+
+export interface MintedCategoryCard {
+  mcc: number;
+  categoryKey: string;
+  cardId: string;
+  last4: string;
+  capCents: number;
+  usingFixture: boolean;
+}
+
+/** Mints one scoped card per category cap, up front at policy-commit time
+ * (findings doc R3/R4.3/R8) — each card is scoped to that category's single
+ * MCC and sized so Rain's 1.2x hold ceiling can never exceed the category's
+ * cap, mirroring the single-purchase sizing in runCardLifecycle but against
+ * the category cap instead of a specific purchase amount (unknown yet, up
+ * front). A cap that floors to 0 under the 1.2x division mints no card for
+ * that category — the same "0-cap declines locally" logic runCardLifecycle
+ * applies per-purchase applies here per-category instead. One category's
+ * mint failure doesn't block the others. */
+export async function mintCategoryCards(
+  config: RouterConfig,
+  args: {
+    taskId: `0x${string}`;
+    categoryCaps: { mcc: number; capCents: number }[];
+    categoryKeyForMcc: (mcc: number) => string;
+    expiresAt: bigint;
+  },
+): Promise<MintedCategoryCard[]> {
+  const rc = rainConfig(config);
+  const minted: MintedCategoryCard[] = [];
+
+  for (const cap of args.categoryCaps) {
+    const cardCapCents = Math.floor(cap.capCents / 1.2);
+    if (cardCapCents <= 0) continue;
+
+    const { sessionId } = await buildSessionId();
+    const mintArgs = {
+      userId: config.RAIN_USER_ID,
+      sessionId,
+      amountInUSDCents: cardCapCents,
+      allowedMccs: [cap.mcc],
+      expiresAt: new Date(Number(args.expiresAt) * 1000).toISOString(),
+      idempotencyKey: `${args.taskId}-category-${cap.mcc}`,
+    };
+
+    let driver: RainDriver = config.RAIN_LIVE_MINT === "true" ? rainLive : rainFixtures;
+    let usingFixture = driver === rainFixtures;
+    let card: ScopedCard;
+    try {
+      card = await driver.mintScopedCard(rc, mintArgs);
+    } catch (err) {
+      if (usingFixture) throw err;
+      driver = rainFixtures;
+      usingFixture = true;
+      card = await driver.mintScopedCard(rc, mintArgs);
+    }
+
+    minted.push({
+      mcc: cap.mcc,
+      categoryKey: args.categoryKeyForMcc(cap.mcc),
+      cardId: card.id,
+      last4: card.last4,
+      capCents: cardCapCents,
+      usingFixture,
+    });
+  }
+
+  return minted;
 }
 
 export async function routeIntent(deps: RouterDeps, intent: Intent): Promise<void> {
@@ -96,7 +172,7 @@ async function handlePurchase(
   policy: Policy,
 ): Promise<void> {
   const remainingCents = policy.budgetCents - policy.spentCents - policy.reservedCents;
-  const mccAllowed = policy.allowedMccs.length === 0 || policy.allowedMccs.includes(intent.mcc);
+  const mccAllowed = policy.categoryMccs.length === 0 || policy.categoryMccs.includes(intent.mcc);
 
   // ROUTER_LOCAL_PREBLOCK is a debugging escape hatch only. The demo-critical
   // rule (PRD §9) is: an MCC violation must always reach Rain so the card
@@ -153,10 +229,14 @@ async function runCardLifecycle(
     return;
   }
 
-  // Step 2: mint a scoped card sized so Rain's 1.2x hold ceiling can never
-  // exceed the policy's remaining budget (PRD §6). Hygiene against real
-  // Rain, not protection in this sandbox (§7.6) — reserve() is what protects.
-  const cardCapCents = Math.min(intent.amountCents, Math.floor(Number(remainingCents) / 1.2));
+  // Step 2: use this category's up-front-minted card if one exists
+  // (findings doc R3/R4.3 — one card per category, minted at policy-commit
+  // time), otherwise mint one now sized so Rain's 1.2x hold ceiling can
+  // never exceed the policy's remaining budget (PRD §6). Hygiene against
+  // real Rain, not protection in this sandbox (§7.6) — reserve() is what
+  // protects.
+  const preMinted = await deps.getUnusedMintedCard(intent.mcc);
+  const cardCapCents = preMinted ? preMinted.capCents : Math.min(intent.amountCents, Math.floor(Number(remainingCents) / 1.2));
   if (cardCapCents <= 0) {
     // Edge case: remaining budget is so small that the 1.2x hold-ceiling
     // division floors to zero. A 0-cap card would mint but immediately fail
@@ -180,37 +260,53 @@ async function runCardLifecycle(
     });
     return;
   }
-  const { sessionId } = await buildSessionId();
-  const mintArgs = {
-    userId: deps.config.RAIN_USER_ID,
-    sessionId,
-    amountInUSDCents: cardCapCents,
-    allowedMccs: policy.allowedMccs.length > 0 ? [...policy.allowedMccs] : undefined,
-    expiresAt: new Date(Number(policy.expiresAt) * 1000).toISOString(),
-    idempotencyKey: `${deps.taskId}-${reservationId}`,
-  };
 
-  // Kill switch (PRD §16.4): RAIN_LIVE_MINT="false" always uses fixtures; a
-  // live call that throws (outage/quota) also falls back to fixtures for
-  // the rest of THIS purchase, so a run never dies mid-demo. The two never
-  // mix within one purchase — auth/settle always match whichever driver
-  // actually minted the card.
-  let driver: RainDriver = deps.config.RAIN_LIVE_MINT === "true" ? rainLive : rainFixtures;
-  let usingFixture = driver === rainFixtures;
-  let card: ScopedCard;
-  try {
-    card = await driver.mintScopedCard(rc, mintArgs);
-  } catch (err) {
-    if (usingFixture) throw err;
-    driver = rainFixtures;
-    usingFixture = true;
-    card = await driver.mintScopedCard(rc, mintArgs);
+  let driver: RainDriver;
+  let usingFixture: boolean;
+  let cardId: string;
+  let cardLast4: string;
+
+  if (preMinted) {
+    usingFixture = preMinted.usingFixture;
+    driver = usingFixture ? rainFixtures : rainLive;
+    cardId = preMinted.cardId;
+    cardLast4 = preMinted.last4;
+    await deps.markCardUsed(preMinted.cardId);
+  } else {
+    const { sessionId } = await buildSessionId();
+    const mintArgs = {
+      userId: deps.config.RAIN_USER_ID,
+      sessionId,
+      amountInUSDCents: cardCapCents,
+      allowedMccs: policy.categoryMccs.length > 0 ? [...policy.categoryMccs] : undefined,
+      expiresAt: new Date(Number(policy.expiresAt) * 1000).toISOString(),
+      idempotencyKey: `${deps.taskId}-${reservationId}`,
+    };
+
+    // Kill switch (PRD §16.4): RAIN_LIVE_MINT="false" always uses fixtures;
+    // a live call that throws (outage/quota) also falls back to fixtures
+    // for the rest of THIS purchase, so a run never dies mid-demo. The two
+    // never mix within one purchase — auth/settle always match whichever
+    // driver actually minted the card.
+    driver = deps.config.RAIN_LIVE_MINT === "true" ? rainLive : rainFixtures;
+    usingFixture = driver === rainFixtures;
+    let card: ScopedCard;
+    try {
+      card = await driver.mintScopedCard(rc, mintArgs);
+    } catch (err) {
+      if (usingFixture) throw err;
+      driver = rainFixtures;
+      usingFixture = true;
+      card = await driver.mintScopedCard(rc, mintArgs);
+    }
+    cardId = card.id;
+    cardLast4 = card.last4;
   }
 
   // Step 3: authorize with the intent's actual merchant/MCC — Rain, not our
   // code, decides whether an out-of-category purchase gets through.
   const auth = await driver.authorize(rc, {
-    cardId: card.id,
+    cardId,
     amountCents: intent.amountCents,
     merchantName: intent.merchantName,
     mcc: intent.mcc,
@@ -233,7 +329,7 @@ async function runCardLifecycle(
       spentToDate: Number(policy.spentCents),
       detail: auth.declinedReason,
       txHash,
-      cardLast4: card.last4,
+      cardLast4,
       cardCapCents,
     });
     return;
@@ -262,10 +358,13 @@ async function runCardLifecycle(
     detail,
     txHash,
     reservationId: reservationId.toString(),
-    cardLast4: card.last4,
+    cardLast4,
     cardCapCents,
   });
-  // Step 6: the card is now canceled by Rain automatically — no reuse.
+  // Step 6: a freshly-minted card is now canceled by Rain automatically —
+  // no reuse. A pre-minted category card was already marked "used" above
+  // regardless of outcome, since the up-front model is one card per
+  // category for the plan's one purchase in it (findings doc R4.3).
 }
 
 async function handleFetchPricedData(

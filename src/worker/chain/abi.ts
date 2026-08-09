@@ -14,9 +14,21 @@ export const PolicyLedgerAbi = [
         "internalType": "uint256"
       },
       {
-        "name": "allowedMccs",
-        "type": "uint16[]",
-        "internalType": "uint16[]"
+        "name": "categoryCaps",
+        "type": "tuple[]",
+        "internalType": "struct PolicyLedger.CategoryCap[]",
+        "components": [
+          {
+            "name": "mcc",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "capCents",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
       },
       {
         "name": "expiresAt",
@@ -67,6 +79,64 @@ export const PolicyLedgerAbi = [
   },
   {
     "type": "function",
+    "name": "getCategoryCap",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "mcc",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "capCents",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "isCapped",
+        "type": "bool",
+        "internalType": "bool"
+      },
+      {
+        "name": "spentCents",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "reservedCents",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getCategoryMccs",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16[]",
+        "internalType": "uint16[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getPolicy",
     "inputs": [
       {
@@ -112,7 +182,7 @@ export const PolicyLedgerAbi = [
             "internalType": "bool"
           },
           {
-            "name": "allowedMccs",
+            "name": "categoryMccs",
             "type": "uint16[]",
             "internalType": "uint16[]"
           }
@@ -206,6 +276,37 @@ export const PolicyLedgerAbi = [
   },
   {
     "type": "event",
+    "name": "CategoryBudgetOverage",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "reservationId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "mcc",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "overageCents",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "PolicyCommitted",
     "inputs": [
       {
@@ -227,10 +328,16 @@ export const PolicyLedgerAbi = [
         "internalType": "uint256"
       },
       {
-        "name": "allowedMccs",
+        "name": "categoryMccs",
         "type": "uint16[]",
         "indexed": false,
         "internalType": "uint16[]"
+      },
+      {
+        "name": "categoryCapCents",
+        "type": "uint256[]",
+        "indexed": false,
+        "internalType": "uint256[]"
       },
       {
         "name": "expiresAt",
@@ -369,6 +476,48 @@ export const PolicyLedgerAbi = [
         "name": "available",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "CategoryBudgetExceeded",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "mcc",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "requested",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "available",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "DuplicateCategoryMcc",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "mcc",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ]
   },

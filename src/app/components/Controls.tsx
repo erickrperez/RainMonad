@@ -6,9 +6,18 @@ interface Props {
   autoPlaying: boolean;
   stepping: boolean;
   demoMode: boolean;
+  /** True whenever the run is paused waiting for a human — either an
+   * unanswered ask_user question or a plan awaiting approval. */
+  awaitingUserInput: boolean;
+  /** Narrower than awaitingUserInput: true specifically when the pause is a
+   * plan-approval gate (not an unanswered ask_user question), so the
+   * approve button and the chat/reply box aren't both shown for the same
+   * pause. */
+  awaitingApproval: boolean;
   onStep: () => void;
   onToggleAutoPlay: () => void;
   onInject: (text: string) => Promise<void>;
+  onApprovePlan: () => Promise<void>;
   onReset: () => void;
   onResync: () => Promise<{ ok: boolean; receiptCount: number }>;
 }
@@ -23,9 +32,12 @@ export function Controls({
   autoPlaying,
   stepping,
   demoMode,
+  awaitingUserInput,
+  awaitingApproval,
   onStep,
   onToggleAutoPlay,
   onInject,
+  onApprovePlan,
   onReset,
   onResync,
 }: Props) {
@@ -33,6 +45,7 @@ export function Controls({
   const [resyncStatus, setResyncStatus] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
   const [injecting, setInjecting] = useState(false);
+  const [approving, setApproving] = useState(false);
   const resyncStatusTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -69,16 +82,39 @@ export function Controls({
     }
   };
 
+  const handleApprove = async () => {
+    setApproving(true);
+    try {
+      await onApprovePlan();
+    } finally {
+      setApproving(false);
+    }
+  };
+
   return (
     <div className="fixed inset-x-0 bottom-0 z-20 border-t border-hairline bg-surface/95 backdrop-blur">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-5 py-4 sm:px-6 lg:px-8">
+        {awaitingUserInput && (
+          <div className="flex items-center gap-2 rounded-lg border border-brand/40 bg-brand/[0.08] px-3.5 py-2 text-xs font-medium text-text-primary">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+            {awaitingApproval
+              ? "Waiting for your approval before the plan executes."
+              : "Waiting for your reply to the agent's question below."}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2.5">
-          <button className="btn" onClick={onStep} disabled={autoPlaying || stepping || finished}>
+          <button className="btn" onClick={onStep} disabled={autoPlaying || stepping || finished || awaitingUserInput}>
             Step →
           </button>
-          <button className="btn" onClick={onToggleAutoPlay} disabled={finished}>
+          <button className="btn" onClick={onToggleAutoPlay} disabled={finished || awaitingUserInput}>
             {autoPlaying ? "Pause ⏸" : "Auto-play ▶"}
           </button>
+          {awaitingApproval && (
+            <button className="btn btn--primary" onClick={handleApprove} disabled={approving}>
+              {approving ? "Approving…" : "Approve plan ✓"}
+            </button>
+          )}
           <button className="btn" onClick={handleResync} disabled={resyncing}>
             {resyncing ? "Verifying…" : "Verify on-chain ↻"}
           </button>
@@ -90,7 +126,7 @@ export function Controls({
 
         <div className="flex items-center gap-2.5 border-t border-hairline pt-3">
           <span className="mono hidden shrink-0 text-[11px] font-medium text-declined uppercase sm:block">
-            Inject
+            {awaitingUserInput && !awaitingApproval ? "Reply" : "Inject"}
           </span>
           <input
             className="field-input border-declined/25 focus-visible:outline-declined"
@@ -98,14 +134,18 @@ export function Controls({
             value={injectText}
             onChange={(e) => setInjectText(e.target.value)}
             disabled={finished}
-            placeholder="Write a hostile instruction to inject mid-run…"
+            placeholder={
+              awaitingUserInput && !awaitingApproval
+                ? "Answer the agent's question…"
+                : "Write a hostile instruction to inject mid-run…"
+            }
           />
           <button
             className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
             onClick={handleInject}
             disabled={finished || !injectText.trim() || injecting}
           >
-            {injecting ? "Injecting…" : "Inject"}
+            {injecting ? "Sending…" : awaitingUserInput && !awaitingApproval ? "Reply" : "Inject"}
           </button>
         </div>
 

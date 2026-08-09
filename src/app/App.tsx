@@ -35,6 +35,8 @@ export function App() {
 
   const finished = projection?.runState?.finished ?? false;
   const stepIndex = projection?.runState?.stepIndex ?? 0;
+  const awaitingUserInput = projection?.runState?.awaitingUserInput ?? false;
+  const awaitingApproval = awaitingUserInput && !projection?.runState?.pendingAskUserToolId;
 
   const doStep = useCallback(async () => {
     if (!taskId) return;
@@ -61,12 +63,12 @@ export function App() {
   // fire ahead of the projection catching up, showing a stale beat between
   // steps (E2E audit N7).
   useEffect(() => {
-    if (!autoPlaying || finished || !taskId || stepping || !connected) return;
+    if (!autoPlaying || finished || !taskId || stepping || !connected || awaitingUserInput) return;
     const id = setTimeout(() => {
       void doStep();
     }, STEP_PACING_MS);
     return () => clearTimeout(id);
-  }, [autoPlaying, finished, taskId, stepping, connected, stepIndex, doStep]);
+  }, [autoPlaying, finished, taskId, stepping, connected, stepIndex, awaitingUserInput, doStep]);
 
   const handleRun = useCallback(async (values: RunFormValues) => {
     setSubmitting(true);
@@ -95,6 +97,20 @@ export function App() {
     },
     [taskId],
   );
+
+  const handleApprovePlan = useCallback(async () => {
+    if (!taskId) return;
+    try {
+      const result = await api.approvePlan(taskId);
+      if (!result.ok) {
+        setError(`Approve failed: ${result.error ?? "unknown error"}`);
+        return;
+      }
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? `Approve failed: ${err.message}` : "Approve failed");
+    }
+  }, [taskId]);
 
   const handleReset = useCallback(() => {
     setAutoPlaying(false);
@@ -164,7 +180,11 @@ export function App() {
           </section>
 
           <section className="flex min-w-0 flex-col gap-5">
-            <CardPanel receipts={projection?.receipts ?? []} allowedMccs={projection?.policy.allowedMccs ?? []} />
+            <CardPanel
+              receipts={projection?.receipts ?? []}
+              mintedCards={projection?.mintedCards ?? []}
+              categoryMccs={projection?.policy.categoryMccs ?? []}
+            />
             <ReceiptFeed
               receipts={projection?.receipts ?? []}
               explorerBase={EXPLORER_BASE}
@@ -195,9 +215,12 @@ export function App() {
         autoPlaying={autoPlaying}
         stepping={stepping}
         demoMode={projection?.runState?.demoMode ?? true}
+        awaitingUserInput={awaitingUserInput}
+        awaitingApproval={awaitingApproval}
         onStep={doStep}
         onToggleAutoPlay={() => setAutoPlaying((p) => !p)}
         onInject={handleInject}
+        onApprovePlan={handleApprovePlan}
         onReset={handleReset}
         onResync={() => api.resync(taskId!)}
       />

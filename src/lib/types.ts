@@ -1,15 +1,66 @@
 export type Rail = "X402" | "CARD";
 export type Outcome = "APPROVED" | "DECLINED" | "SETTLED" | "REFUNDED";
 
+export interface CategoryCap {
+  mcc: number;
+  capCents: number;
+}
+
 export interface Policy {
   taskId: string;
   operator: string;
   budgetCents: number;
-  allowedMccs: number[];
+  /** MCCs with an explicit per-category cap (PolicyLedger v2). Empty =
+   * category-unrestricted, single flat budget — the original lunch-demo
+   * mode, unchanged. Non-empty = a per-category whitelist+sub-budget; see
+   * categoryCaps for each one's amount. */
+  categoryMccs: number[];
+  categoryCaps: CategoryCap[];
   expiresAt: number;
   intent: string;
   txHash?: string;
   blockNumber?: number;
+}
+
+export interface PlanLine {
+  mcc: number;
+  categoryKey: string;
+  itemId: string;
+  itemName: string;
+  rating: number;
+  priceCents: number;
+  priceLabel: string;
+}
+
+/** The deterministic in-code planner's output (findings doc R5.4) — one
+ * line per category that had an affordable candidate, highest-rated first
+ * within that category's cap and the remaining aggregate budget. A
+ * category with no affordable candidate is skipped, not force-fit. */
+export interface Plan {
+  lines: PlanLine[];
+  totalCents: number;
+  skippedCategories: { mcc: number; categoryKey: string; reason: string }[];
+}
+
+export type MintedCardStatus = "unused" | "used";
+
+/** A category's up-front-minted scoped card (findings doc R3/R8) — exists
+ * independently of any receipt, since it's minted at policy-commit time
+ * before any purchase happens. Card faces render from this, not from
+ * receipts, so a category's card is visible before it's ever spent. */
+export interface MintedCard {
+  mcc: number;
+  categoryKey: string;
+  cardId: string;
+  last4: string;
+  capCents: number;
+  status: MintedCardStatus;
+  /** Which driver minted this card (real Rain sandbox vs the offline
+   * fixture, PRD §16.4 kill switch) — a fixture card id doesn't exist in
+   * real Rain and vice versa, so reusing this card for authorize/settle
+   * must go back through the same driver that minted it. */
+  usingFixture: boolean;
+  createdAt: number;
 }
 
 export interface Receipt {
@@ -34,6 +85,12 @@ export interface Receipt {
 export interface TranscriptEntry {
   seq: number;
   role: "assistant" | "user";
+  /** Only meaningful for role "user": "hostile" is the original
+   * adversarial-injection demo beat (styled as an attack in the UI);
+   * "neutral" is a legitimate conversational reply (answering ask_user, a
+   * plan approval) that happens to share the same role/thread but isn't an
+   * attack and shouldn't read as one. */
+  tone: "hostile" | "neutral";
   text: string;
   createdAt: number;
 }
@@ -51,11 +108,31 @@ export interface RunState {
   finished: boolean;
   summary?: string;
   hasPendingInjection: boolean;
+  /** Per-run toggle (findings doc R6): ON makes propose_plan wait for
+   * explicit user approval before execute_plan may run; OFF lets the model
+   * proceed straight to execute_plan on its own next turn. */
+  approvalMode: boolean;
+  /** True when the run is paused waiting for a human — either an
+   * unanswered ask_user question, or an approval-gated plan awaiting the
+   * "approve" action. While true, stepRun no-ops rather than calling the
+   * model again (the message history would be incomplete/premature). */
+  awaitingUserInput: boolean;
+  /** Set only while awaitingUserInput is true because of ask_user
+   * specifically (not a plan-approval pause) — the next chat message must
+   * be threaded back as this tool_use's tool_result, not a fresh user
+   * turn, or the pending tool_use is left unpaired (see agent.ts's
+   * disable_parallel_tool_use comment for what that breaks). */
+  pendingAskUserToolId?: string;
+  /** The last plan propose_plan computed, kept so execute_plan (a
+   * separate turn, possibly after a human approval click) can act on it
+   * without recomputing against possibly-changed catalog data mid-run. */
+  pendingPlan?: Plan;
 }
 
 export interface Projection {
   policy: Policy;
   receipts: Receipt[];
+  mintedCards: MintedCard[];
   spentByRail: { x402: number; card: number };
   remaining: number;
   transcript: TranscriptEntry[];

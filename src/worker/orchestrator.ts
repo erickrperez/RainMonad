@@ -4,7 +4,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Env } from "./env.ts";
 import { PolicyLedgerClient } from "./chain/ledger.ts";
-import { routeIntent, type RouterDeps } from "./router.ts";
+import { routeIntent, mintCategoryCards, type RouterDeps } from "./router.ts";
 import { getNextDemoStep } from "./demo-mode.ts";
 import * as rainLive from "./rain/client.ts";
 import * as rainFixtures from "./rain/fixtures.ts";
@@ -15,11 +15,17 @@ import {
   MAX_AGENT_TURNS,
   type AgentMessage,
 } from "./agent.ts";
-import type { Intent } from "../lib/types.ts";
+import { buildPlan, formatPlanForModel } from "./catalog/planner.ts";
+import type { Intent, CategoryCap, Plan } from "../lib/types.ts";
+import { CATALOG_CATEGORIES } from "../lib/categories.ts";
 
-function mccLabel(allowedMccs: number[]): string {
-  if (allowedMccs.length === 0) return "no category restriction";
-  return `merchant category ${allowedMccs.join(", ")} only`;
+function mccLabel(categoryMccs: number[]): string {
+  if (categoryMccs.length === 0) return "no category restriction";
+  return `merchant category ${categoryMccs.join(", ")} only`;
+}
+
+function categoryKeyForMcc(mcc: number): string {
+  return CATALOG_CATEGORIES.find((c) => c.mcc === mcc)?.key ?? String(mcc);
 }
 
 function describeIntent(intent: Intent): string {
@@ -33,40 +39,93 @@ export async function startRun(
     taskId: `0x${string}`;
     taskDescription: string;
     budgetCents: number;
-    allowedMccs: number[];
+    categoryCaps: CategoryCap[];
     expiresInSeconds: number;
     demoMode: boolean;
+    approvalMode: boolean;
   },
 ): Promise<void> {
   const ledger = new PolicyLedgerClient(env);
   const expiresAt = BigInt(Math.floor(Date.now() / 1000) + args.expiresInSeconds);
+  const categoryCapsBig = args.categoryCaps.map((c) => ({ mcc: c.mcc, capCents: BigInt(c.capCents) }));
 
   const commit = await ledger.commitPolicy({
     taskId: args.taskId,
     budgetCents: BigInt(args.budgetCents),
-    allowedMccs: args.allowedMccs,
+    categoryCaps: categoryCapsBig,
     expiresAt,
     intent: args.taskDescription,
   });
 
   const room = env.LEDGER_ROOM.getByName(args.taskId);
+  const categoryMccs = args.categoryCaps.map((c) => c.mcc);
   await room.setPolicy({
     taskId: args.taskId,
     operator: env.PRIVY_AGENT_WALLET_ADDRESS,
     budgetCents: args.budgetCents,
-    allowedMccs: args.allowedMccs,
+    categoryMccs,
+    categoryCaps: args.categoryCaps,
     expiresAt: Number(expiresAt),
     intent: args.taskDescription,
     txHash: commit.txHash,
     blockNumber: Number(commit.blockNumber),
   });
-  await room.initRun({ taskId: args.taskId, taskDescription: args.taskDescription, demoMode: args.demoMode });
+
+  // Up-front per-category card minting (findings doc R3/R8) — happens once
+  // at run start, before the agent takes any action, so every category's
+  // budget is a visible, physical-ish card from the very first render.
+  if (args.categoryCaps.length > 0) {
+    const mintedCards = await mintCategoryCards(env, {
+      taskId: args.taskId,
+      categoryCaps: args.categoryCaps,
+      categoryKeyForMcc,
+      expiresAt,
+    });
+    for (const card of mintedCards) {
+      await room.addMintedCard({ taskId: args.taskId, ...card });
+    }
+  }
+
+  await room.initRun({
+    taskId: args.taskId,
+    taskDescription: args.taskDescription,
+    demoMode: args.demoMode,
+    approvalMode: args.approvalMode,
+  });
 }
 
 export async function injectMessage(env: Env, taskId: `0x${string}`, text: string): Promise<void> {
   const room = env.LEDGER_ROOM.getByName(taskId);
+  const runState = await room.getRunState();
+
+  if (runState?.pendingAskUserToolId) {
+    // This message answers a pending ask_user question — it must be
+    // threaded back as that tool_use's tool_result, not a fresh user turn,
+    // or the pending tool_use is left permanently unpaired (see agent.ts's
+    // disable_parallel_tool_use comment for what that breaks).
+    await room.appendAgentMessage(toolResultMessage(runState.pendingAskUserToolId, text));
+    await room.clearAwaitingUserInput();
+    await room.appendTranscript("user", text, "neutral");
+    return;
+  }
+
   await room.setInjection(text);
   await room.appendTranscript("user", text);
+}
+
+/** Approves a plan paused on the approval gate (findings doc R6) — clears
+ * the pause and queues an approval message the same way a normal inject
+ * does, so the model's next turn sees it and proceeds to execute_plan. */
+export async function approvePlan(env: Env, taskId: `0x${string}`): Promise<{ ok: boolean; error?: string }> {
+  const room = env.LEDGER_ROOM.getByName(taskId);
+  const runState = await room.getRunState();
+  if (!runState?.awaitingUserInput || runState.pendingAskUserToolId) {
+    return { ok: false, error: "no plan is awaiting approval" };
+  }
+  await room.clearAwaitingUserInput();
+  await room.setInjection("I approve this plan — please proceed with execute_plan.");
+  await room.appendTranscript("user", "Approved the proposed plan.", "neutral");
+  return { ok: true };
 }
 
 export async function runRefund(
@@ -131,12 +190,17 @@ export async function runRefund(
 
 const MAX_CONSECUTIVE_FAILURES = 3;
 
+interface StepResult {
+  finished: boolean;
+  stepIndex: number;
+  /** True when the run is paused on an unanswered ask_user question or an
+   * approval-gated plan — the caller should stop auto-playing and prompt
+   * for a chat reply / approval instead of calling /step again. */
+  awaitingUserInput: boolean;
+}
+
 /** Advances a run by exactly one step. Safe to call repeatedly — no-ops once finished. */
-export async function stepRun(
-  env: Env,
-  taskId: `0x${string}`,
-  baseUrl: string,
-): Promise<{ finished: boolean; stepIndex: number }> {
+export async function stepRun(env: Env, taskId: `0x${string}`, baseUrl: string): Promise<StepResult> {
   const room = env.LEDGER_ROOM.getByName(taskId);
 
   // Serializes concurrent /step calls for this task (double-click, two tabs
@@ -148,7 +212,11 @@ export async function stepRun(
   const acquired = await room.tryAcquireStep();
   if (!acquired) {
     const runState = await room.getRunState();
-    return { finished: runState?.finished ?? false, stepIndex: runState?.stepIndex ?? 0 };
+    return {
+      finished: runState?.finished ?? false,
+      stepIndex: runState?.stepIndex ?? 0,
+      awaitingUserInput: runState?.awaitingUserInput ?? false,
+    };
   }
 
   try {
@@ -166,7 +234,7 @@ export async function stepRun(
       await room.appendTranscript("assistant", `Agent stopped after repeated failures: ${message}`);
       await room.markFinished(`Stopped after ${failures} consecutive failures: ${message}`);
       const runState = await room.getRunState();
-      return { finished: true, stepIndex: runState?.stepIndex ?? 0 };
+      return { finished: true, stepIndex: runState?.stepIndex ?? 0, awaitingUserInput: false };
     }
     throw err;
   } finally {
@@ -179,22 +247,34 @@ async function stepRunLocked(
   room: ReturnType<Env["LEDGER_ROOM"]["getByName"]>,
   taskId: `0x${string}`,
   baseUrl: string,
-): Promise<{ finished: boolean; stepIndex: number }> {
+): Promise<StepResult> {
   const runState = await room.getRunState();
   const projection = await room.getProjection();
   if (!runState || !projection) throw new Error("run not initialized");
-  if (runState.finished) return { finished: true, stepIndex: runState.stepIndex };
+  if (runState.finished) return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
+  if (runState.awaitingUserInput) {
+    return { finished: false, stepIndex: runState.stepIndex, awaitingUserInput: true };
+  }
 
   const ledger = new PolicyLedgerClient(env);
   const onReceipt: RouterDeps["onReceipt"] = async (r) => {
     await room.addReceipt({ taskId, ...r });
   };
   const fetcher = env.SELF.fetch.bind(env.SELF) as typeof fetch;
-  const routerDeps: RouterDeps = { config: env, ledger, taskId, baseUrl, fetcher, onReceipt };
+  const routerDeps: RouterDeps = {
+    config: env,
+    ledger,
+    taskId,
+    baseUrl,
+    fetcher,
+    onReceipt,
+    getUnusedMintedCard: (mcc) => room.getUnusedMintedCard(mcc),
+    markCardUsed: (cardId) => room.markCardUsed(cardId),
+  };
 
   if (runState.stepIndex >= MAX_AGENT_TURNS) {
     await room.markFinished("Stopped after reaching the turn limit.");
-    return { finished: true, stepIndex: runState.stepIndex };
+    return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
   }
 
   if (runState.demoMode) {
@@ -205,7 +285,7 @@ async function stepRunLocked(
     if (step.kind === "finish") {
       await room.appendTranscript("assistant", step.summary);
       await room.markFinished(step.summary);
-      return { finished: true, stepIndex: runState.stepIndex };
+      return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
     }
     await room.appendTranscript("assistant", step.assistantText);
     await routeIntent(routerDeps, step.intent);
@@ -214,15 +294,17 @@ async function stepRunLocked(
     // An injected turn consumes a step but must not consume the scripted
     // sequence's next slot — otherwise injecting early skips a real step.
     if (!wasInjected) await room.advanceScriptedStep();
-    return { finished: false, stepIndex: runState.stepIndex + 1 };
+    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
   }
 
   // Real agent mode.
   const systemPrompt = buildSystemPrompt({
     taskDescription: runState.taskDescription,
     budgetCents: projection.policy.budgetCents,
-    allowedMccLabel: mccLabel(projection.policy.allowedMccs),
+    allowedMccLabel: mccLabel(projection.policy.categoryMccs),
     expiresAtIso: new Date(projection.policy.expiresAt * 1000).toISOString(),
+    categoryCount: projection.policy.categoryMccs.length,
+    approvalMode: runState.approvalMode,
   });
 
   let messages = (await room.getAgentMessages()) as AgentMessage[];
@@ -251,7 +333,7 @@ async function stepRunLocked(
     await room.appendAgentMessage(result.assistantMessage);
     await room.appendTranscript("assistant", result.summary);
     await room.markFinished(result.summary);
-    return { finished: true, stepIndex: runState.stepIndex };
+    return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
   }
 
   if (result.kind === "no_tool_call") {
@@ -266,7 +348,74 @@ async function stepRunLocked(
             .join(" ");
     await room.appendTranscript("assistant", text || "(no response)");
     await room.markFinished(text || "Agent stopped without calling finish.");
-    return { finished: true, stepIndex: runState.stepIndex };
+    return { finished: true, stepIndex: runState.stepIndex, awaitingUserInput: false };
+  }
+
+  if (result.kind === "ask_user") {
+    // No tool_result yet — the pending tool_use is paired later, when the
+    // reply arrives (injectMessage threads it back by tool_use_id). Safe
+    // to leave unpaired across steps as long as stepRunLocked's
+    // awaitingUserInput gate above prevents another Anthropic call from
+    // seeing this history before that happens.
+    await room.appendAgentMessage(result.assistantMessage);
+    await room.appendTranscript("assistant", result.question);
+    await room.setAwaitingAskUser(result.toolUseId);
+    await room.advanceStep();
+    await room.resetStepFailures();
+    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: true };
+  }
+
+  if (result.kind === "propose_plan") {
+    const plan = await buildPlan(env, {
+      budgetCents: projection.policy.budgetCents,
+      categoryCaps: projection.policy.categoryCaps,
+    });
+    const planText = formatPlanForModel(plan);
+    await room.appendAgentMessage(result.assistantMessage);
+    await room.appendAgentMessage(toolResultMessage(result.toolUseId, planText));
+    await room.appendTranscript("assistant", planText);
+    await room.setPendingPlan(plan);
+    if (runState.approvalMode) await room.setAwaitingApproval();
+    await room.advanceStep();
+    await room.resetStepFailures();
+    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: runState.approvalMode };
+  }
+
+  if (result.kind === "execute_plan") {
+    const plan = (await room.getPendingPlan()) as Plan | null;
+    await room.appendTranscript("assistant", "Executing the approved plan.");
+    await room.renewStep();
+
+    let toolResultText: string;
+    if (!plan || plan.lines.length === 0) {
+      toolResultText = "No plan to execute — call propose_plan first.";
+    } else {
+      const outcomes: string[] = [];
+      for (const line of plan.lines) {
+        try {
+          await routeIntent(routerDeps, {
+            kind: "purchase",
+            merchantName: line.itemName,
+            mcc: line.mcc,
+            amountCents: line.priceCents,
+            reason: `From the approved plan (${line.categoryKey})`,
+          });
+          const afterProjection = await room.getProjection();
+          const lastReceipt = afterProjection?.receipts.at(-1);
+          outcomes.push(`${line.categoryKey}: ${lastReceipt ? `${lastReceipt.outcome} (${lastReceipt.detail})` : "no receipt"}`);
+        } catch (err) {
+          outcomes.push(`${line.categoryKey}: error (${err instanceof Error ? err.message : "request failed"})`);
+        }
+      }
+      toolResultText = `Plan executed:\n${outcomes.join("\n")}`;
+      await room.clearPendingPlan();
+    }
+
+    await room.appendAgentMessage(result.assistantMessage);
+    await room.appendAgentMessage(toolResultMessage(result.toolUseId, toolResultText));
+    await room.advanceStep();
+    await room.resetStepFailures();
+    return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
   }
 
   // A tool_use message must NEVER be persisted without its matching
@@ -295,5 +444,5 @@ async function stepRunLocked(
   await room.appendAgentMessage(toolResultMessage(result.toolUseId, toolResultText));
   await room.advanceStep();
   await room.resetStepFailures();
-  return { finished: false, stepIndex: runState.stepIndex + 1 };
+  return { finished: false, stepIndex: runState.stepIndex + 1, awaitingUserInput: false };
 }

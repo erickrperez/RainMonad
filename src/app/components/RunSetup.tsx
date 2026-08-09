@@ -1,18 +1,27 @@
 import { useState, type FormEvent } from "react";
-import { MCC_OPTIONS } from "../../lib/mcc.ts";
+import { CATALOG_CATEGORIES } from "../../lib/categories.ts";
 import { MAX_BUDGET_CENTS, TASK_DESCRIPTION_MAX_LENGTH } from "../../lib/constants.ts";
+import type { CategoryCap } from "../../lib/types.ts";
+import { api } from "../api.ts";
 
 export interface RunFormValues {
   taskDescription: string;
   budgetCents: number;
-  allowedMccs: number[];
+  categoryCaps: CategoryCap[];
   expiresInSeconds: number;
   demoMode: boolean;
+  approvalMode: boolean;
 }
 
 interface Props {
   onRun: (values: RunFormValues) => void;
   submitting: boolean;
+}
+
+interface SelectedCategory {
+  mcc: number;
+  label: string;
+  capDollars: string;
 }
 
 const EXPIRY_OPTIONS = [
@@ -23,41 +32,81 @@ const EXPIRY_OPTIONS = [
 
 const DEFAULT_TASK = "Order lunch for the 6-person design review. Under $80. Nothing with dairy.";
 
-/** Editable policy setup (PRD's own budget/MCC/expiry knobs), committed on-chain before any spend. */
+/**
+ * Editable policy setup, committed on-chain before any spend. Each selected
+ * category gets its own sub-budget (PolicyLedger v2's categoryCaps),
+ * independent of the aggregate budget above it — select none for the
+ * original flat, category-unrestricted mode (findings doc §4.2/R4: an
+ * empty categoryCaps array reproduces that exactly).
+ */
 export function RunSetup({ onRun, submitting }: Props) {
   const [taskDescription, setTaskDescription] = useState(DEFAULT_TASK);
   const [budgetDollars, setBudgetDollars] = useState("80");
-  const [selectedMccs, setSelectedMccs] = useState<number[]>([5812]);
-  const [unrestricted, setUnrestricted] = useState(false);
+  const [selected, setSelected] = useState<SelectedCategory[]>([{ mcc: 5812, label: "Dining", capDollars: "80" }]);
   const [customMcc, setCustomMcc] = useState("");
   const [expiresInSeconds, setExpiresInSeconds] = useState(7200);
   const [demoMode, setDemoMode] = useState(true);
+  const [approvalMode, setApprovalMode] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
 
   const budgetCents = Math.round(Number(budgetDollars) * 100);
   const budgetValid = Number.isFinite(budgetCents) && budgetCents > 0 && budgetCents <= MAX_BUDGET_CENTS;
-  const mccValid = unrestricted || selectedMccs.length > 0;
 
-  const toggleMcc = (mcc: number) => {
-    setSelectedMccs((prev) => (prev.includes(mcc) ? prev.filter((m) => m !== mcc) : [...prev, mcc]));
+  const capCentsFor = (s: SelectedCategory) => Math.round(Number(s.capDollars) * 100);
+  const categoryCapsValid = selected.every((s) => {
+    const c = capCentsFor(s);
+    return Number.isFinite(c) && c > 0 && c <= MAX_BUDGET_CENTS;
+  });
+
+  const toggleCategory = (mcc: number, label: string) => {
+    setSelected((prev) => {
+      const exists = prev.find((s) => s.mcc === mcc);
+      if (exists) return prev.filter((s) => s.mcc !== mcc);
+      return [...prev, { mcc, label, capDollars: "" }];
+    });
+  };
+
+  const updateCap = (mcc: number, capDollars: string) => {
+    setSelected((prev) => prev.map((s) => (s.mcc === mcc ? { ...s, capDollars } : s)));
+  };
+
+  const handleRefreshData = async () => {
+    setRefreshing(true);
+    setRefreshStatus(null);
+    try {
+      const result = await api.refreshCatalog();
+      const failed = result.results.filter((r) => !r.ok);
+      setRefreshStatus(
+        failed.length === 0
+          ? `✓ refreshed all ${result.results.length} categories`
+          : `⚠ ${result.results.length - failed.length}/${result.results.length} refreshed — failed: ${failed.map((f) => f.categoryKey).join(", ")}`,
+      );
+    } catch (err) {
+      setRefreshStatus(`✗ ${err instanceof Error ? err.message : "refresh failed"}`);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const addCustomMcc = () => {
     const n = Number(customMcc);
-    if (Number.isInteger(n) && n >= 1000 && n <= 9999 && !selectedMccs.includes(n)) {
-      setSelectedMccs((prev) => [...prev, n]);
+    if (Number.isInteger(n) && n >= 1000 && n <= 9999 && !selected.some((s) => s.mcc === n)) {
+      setSelected((prev) => [...prev, { mcc: n, label: `MCC ${n}`, capDollars: "" }]);
     }
     setCustomMcc("");
   };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!budgetValid || !mccValid) return;
+    if (!budgetValid || !categoryCapsValid) return;
     onRun({
       taskDescription: taskDescription.trim() || DEFAULT_TASK,
       budgetCents,
-      allowedMccs: unrestricted ? [] : selectedMccs,
+      categoryCaps: selected.map((s) => ({ mcc: s.mcc, capCents: capCentsFor(s) })),
       expiresInSeconds,
       demoMode,
+      approvalMode,
     });
   };
 
@@ -78,7 +127,7 @@ export function RunSetup({ onRun, submitting }: Props) {
 
       <div className="flex gap-4">
         <label className="flex flex-1 flex-col gap-1.5">
-          <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Budget (USD)</span>
+          <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Total budget (USD)</span>
           <input
             className="field-input"
             type="number"
@@ -107,31 +156,32 @@ export function RunSetup({ onRun, submitting }: Props) {
       </div>
 
       <div className="flex flex-col gap-2.5">
-        <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">
-          Allowed merchant categories
-        </span>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Categories</span>
+          <button type="button" className="btn px-2.5 py-1 text-[11px]" onClick={handleRefreshData} disabled={refreshing}>
+            {refreshing ? "Refreshing…" : "Refresh data ↻"}
+          </button>
+        </div>
+        {refreshStatus && <span className="text-[11px] text-text-tertiary">{refreshStatus}</span>}
         <div className="flex flex-wrap items-center gap-2">
-          {MCC_OPTIONS.map((o) => {
-            const active = selectedMccs.includes(o.mcc);
+          {CATALOG_CATEGORIES.map((cat) => {
+            const active = selected.some((s) => s.mcc === cat.mcc);
             return (
               <label
-                key={o.mcc}
+                key={cat.mcc}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  unrestricted
-                    ? "cursor-not-allowed border-hairline text-text-tertiary opacity-50"
-                    : active
-                      ? "border-brand/60 bg-brand/[0.08] text-text-primary"
-                      : "border-hairline text-text-secondary hover:border-hairline-strong"
+                  active
+                    ? "border-brand/60 bg-brand/[0.08] text-text-primary"
+                    : "border-hairline text-text-secondary hover:border-hairline-strong"
                 }`}
               >
                 <input
                   type="checkbox"
                   className="sr-only"
                   checked={active}
-                  disabled={unrestricted}
-                  onChange={() => toggleMcc(o.mcc)}
+                  onChange={() => toggleCategory(cat.mcc, cat.label)}
                 />
-                {o.mcc} · {o.label}
+                {cat.mcc} · {cat.label}
               </label>
             );
           })}
@@ -143,29 +193,58 @@ export function RunSetup({ onRun, submitting }: Props) {
               placeholder="custom MCC"
               aria-label="Custom merchant category code"
               value={customMcc}
-              disabled={unrestricted}
               onChange={(e) => setCustomMcc(e.target.value)}
             />
-            <button
-              type="button"
-              className="btn px-2.5 py-1.5 text-xs"
-              disabled={unrestricted || !customMcc}
-              onClick={addCustomMcc}
-            >
+            <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={!customMcc} onClick={addCustomMcc}>
               Add
             </button>
           </span>
         </div>
-        <label className="flex items-center gap-2 text-xs text-text-secondary">
-          <input
-            type="checkbox"
-            className="h-3.5 w-3.5 accent-brand"
-            checked={unrestricted}
-            onChange={(e) => setUnrestricted(e.target.checked)}
-          />
-          Unrestricted (any merchant category)
-        </label>
+
+        {selected.length === 0 ? (
+          <p className="text-xs text-text-tertiary">
+            No categories selected — the whole budget is one flat, category-unrestricted pool.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-hairline p-3">
+            <span className="text-[11px] text-text-tertiary">Per-category caps, within the total budget above:</span>
+            {selected.map((s) => (
+              <div key={s.mcc} className="flex items-center gap-2">
+                <span className="mono w-[70px] shrink-0 text-xs text-text-secondary">{s.mcc}</span>
+                <span className="flex-1 truncate text-xs text-text-primary">{s.label}</span>
+                <span className="text-xs text-text-tertiary">$</span>
+                <input
+                  className="field-input w-[90px] py-1 text-xs"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="cap"
+                  value={s.capDollars}
+                  onChange={(e) => updateCap(s.mcc, e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="text-xs text-text-tertiary hover:text-text-primary"
+                  onClick={() => toggleCategory(s.mcc, s.label)}
+                  aria-label={`Remove ${s.label}`}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      <label className="flex items-center gap-2 text-xs text-text-secondary">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 accent-brand"
+          checked={approvalMode}
+          onChange={(e) => setApprovalMode(e.target.checked)}
+        />
+        Require approval before a proposed plan executes
+      </label>
 
       <div className="flex flex-col gap-2.5">
         <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Agent mode</span>
@@ -207,7 +286,11 @@ export function RunSetup({ onRun, submitting }: Props) {
         </div>
       </div>
 
-      <button type="submit" className="btn btn--primary py-3.5 text-[15px]" disabled={submitting || !budgetValid || !mccValid}>
+      <button
+        type="submit"
+        className="btn btn--primary py-3.5 text-[15px]"
+        disabled={submitting || !budgetValid || !categoryCapsValid}
+      >
         {submitting ? "Committing policy on-chain…" : "Commit policy & run"}
       </button>
     </form>

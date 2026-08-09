@@ -31,10 +31,21 @@ const OUTCOME_INDEX: Record<Outcome, number> = { APPROVED: 0, DECLINED: 1, SETTL
 const RAIL_LABELS: Rail[] = ["X402", "CARD"];
 const OUTCOME_LABELS: Outcome[] = ["APPROVED", "DECLINED", "SETTLED", "REFUNDED"];
 
+export interface CategoryCap {
+  mcc: number;
+  capCents: bigint;
+}
+
 export interface ChainPolicy {
   operator: Address;
   budgetCents: bigint;
-  allowedMccs: number[];
+  /** MCCs with an explicit per-category cap. Empty = category-unrestricted
+   * (v1's only mode); non-empty = whitelist, same semantics as v1's
+   * allowedMccs. Per-cap amounts are looked up separately via
+   * getCategoryCap, since the contract's PolicyCommitted event carries them
+   * as a parallel array, not inline on the Policy struct. */
+  categoryMccs: number[];
+  categoryCaps: CategoryCap[];
   expiresAt: bigint;
   intent: string;
   txHash: `0x${string}`;
@@ -98,7 +109,7 @@ export class PolicyLedgerClient {
   async commitPolicy(args: {
     taskId: `0x${string}`;
     budgetCents: bigint;
-    allowedMccs: number[];
+    categoryCaps: CategoryCap[];
     expiresAt: bigint;
     intent: string;
   }): Promise<{ txHash: `0x${string}`; blockNumber: bigint }> {
@@ -108,7 +119,13 @@ export class PolicyLedgerClient {
         address: this.address,
         abi: PolicyLedgerAbi,
         functionName: "commitPolicy",
-        args: [args.taskId, args.budgetCents, args.allowedMccs, args.expiresAt, args.intent],
+        args: [
+          args.taskId,
+          args.budgetCents,
+          args.categoryCaps.map((c) => ({ mcc: c.mcc, capCents: c.capCents })),
+          args.expiresAt,
+          args.intent,
+        ],
         account: walletClient.account,
       });
       const txHash = await walletClient.writeContract(request);
@@ -236,10 +253,13 @@ export class PolicyLedgerClient {
 
       const committed = committedChunk[0];
       if (committed) {
+        const categoryMccs = [...(committed.args.categoryMccs ?? [])];
+        const categoryCapCents = [...(committed.args.categoryCapCents ?? [])];
         policy = {
           operator: committed.args.operator!,
           budgetCents: committed.args.budgetCents!,
-          allowedMccs: [...(committed.args.allowedMccs ?? [])],
+          categoryMccs,
+          categoryCaps: categoryMccs.map((mcc, i) => ({ mcc, capCents: categoryCapCents[i] ?? 0n })),
           expiresAt: committed.args.expiresAt!,
           intent: committed.args.intent!,
           txHash: committed.transactionHash,
@@ -279,6 +299,31 @@ export class PolicyLedgerClient {
       abi: PolicyLedgerAbi,
       client: this.publicClient,
     }).read.isAllowedMcc([taskId, mcc]);
+  }
+
+  /** capCents/isCapped/spentCents/reservedCents for one MCC under one task —
+   * isCapped false means this MCC is gated by the aggregate budget alone
+   * (either the policy is fully unrestricted, or this MCC just isn't one of
+   * the capped categories). */
+  async getCategoryCap(
+    taskId: `0x${string}`,
+    mcc: number,
+  ): Promise<{ capCents: bigint; isCapped: boolean; spentCents: bigint; reservedCents: bigint }> {
+    const [capCents, isCapped, spentCents, reservedCents] = await getContract({
+      address: this.address,
+      abi: PolicyLedgerAbi,
+      client: this.publicClient,
+    }).read.getCategoryCap([taskId, mcc]);
+    return { capCents, isCapped, spentCents, reservedCents };
+  }
+
+  async getCategoryMccs(taskId: `0x${string}`): Promise<number[]> {
+    const mccs = await getContract({
+      address: this.address,
+      abi: PolicyLedgerAbi,
+      client: this.publicClient,
+    }).read.getCategoryMccs([taskId]);
+    return [...mccs];
   }
 }
 

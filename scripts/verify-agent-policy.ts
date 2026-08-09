@@ -39,7 +39,7 @@ async function testAllowedContractCall() {
   const { txHash } = await ledger.commitPolicy({
     taskId,
     budgetCents: 100n,
-    allowedMccs: [],
+    categoryCaps: [],
     expiresAt: BigInt(Math.floor(Date.now() / 1000) + 60),
     intent: "privy policy verification — harmless throwaway policy",
   });

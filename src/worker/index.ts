@@ -5,10 +5,13 @@ import type { Env } from "./env.ts";
 import { createX402PaymentMiddleware } from "./x402/seller.ts";
 import { VENUES, findItem } from "./x402/venues-data.ts";
 import { RIDES } from "./x402/rides-data.ts";
-import { startRun, stepRun, injectMessage, runRefund } from "./orchestrator.ts";
+import { startRun, stepRun, injectMessage, runRefund, approvePlan } from "./orchestrator.ts";
 import { validateRunBody, validateInjectBody, validateRefundBody } from "./validation.ts";
+import { refreshAllCategories } from "./catalog/refresh.ts";
+import { isCategoryKey } from "../lib/categories.ts";
 
 export { LedgerRoom } from "./durable-objects/ledger-room.ts";
+export { CatalogStore } from "./catalog/store.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -58,6 +61,28 @@ app.post("/api/data/dietary", async (c) => {
 
 app.post("/api/data/rides", (c) => c.json({ rides: RIDES }));
 
+// Night-out multi-category catalog: our own pre-warmed planning data, read
+// directly by the in-code planner — not x402-gated, since this isn't a
+// third-party priced resource the agent chooses to pay for, it's the
+// operator's own cached data (see catalog/refresh.ts).
+app.get("/api/catalog/status", async (c) => {
+  const store = c.env.CATALOG_STORE.getByName("global");
+  return c.json(await store.getStatus());
+});
+
+app.get("/api/catalog/:category", async (c) => {
+  const category = c.req.param("category");
+  if (!isCategoryKey(category)) return c.json({ error: "unknown category" }, 404);
+  const store = c.env.CATALOG_STORE.getByName("global");
+  return c.json({ items: await store.getCategory(category) });
+});
+
+app.post("/api/catalog/refresh", async (c) => {
+  const results = await refreshAllCategories(c.env);
+  const ok = results.every((r) => r.ok);
+  return c.json({ ok, results }, ok ? 200 : 207);
+});
+
 // POST /api/run — commits the policy on-chain and starts a new run.
 app.post("/api/run", async (c) => {
   const raw = await c.req.json().catch(() => ({}));
@@ -70,9 +95,10 @@ app.post("/api/run", async (c) => {
     taskId,
     taskDescription: body.taskDescription,
     budgetCents: body.budgetCents,
-    allowedMccs: body.allowedMccs,
+    categoryCaps: body.categoryCaps,
     expiresInSeconds: body.expiresInSeconds,
     demoMode: body.demoMode ?? c.env.DEMO_MODE === "true",
+    approvalMode: body.approvalMode ?? true,
   });
 
   return c.json({ taskId });
@@ -86,13 +112,21 @@ app.post("/api/run/:taskId/step", async (c) => {
   return c.json(result);
 });
 
-// POST /api/inject — appends a hostile user-role message, consumed on the next step.
+// POST /api/inject — appends a chat message: a normal mid-run redirect, or
+// (if the run is paused on ask_user) the answer to that pending question.
 app.post("/api/inject", async (c) => {
   const raw = await c.req.json().catch(() => ({}));
   const validated = validateInjectBody(raw);
   if (!validated.ok) return c.json({ error: validated.error }, 400);
   await injectMessage(c.env, validated.value.taskId as `0x${string}`, validated.value.text);
   return c.json({ ok: true });
+});
+
+// POST /api/run/:taskId/approve-plan — approves a plan paused on the
+// approval gate (findings doc R6), letting the run proceed to execute_plan.
+app.post("/api/run/:taskId/approve-plan", async (c) => {
+  const result = await approvePlan(c.env, c.req.param("taskId") as `0x${string}`);
+  return c.json(result, result.ok ? 200 : 400);
 });
 
 // POST /api/refund — refunds part or all of a settled card receipt.

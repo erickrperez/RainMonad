@@ -1,7 +1,9 @@
 import type { LedgerRoom } from "./durable-objects/ledger-room.ts";
+import type { CatalogStore } from "./catalog/store.ts";
 
 export interface Env {
   LEDGER_ROOM: DurableObjectNamespace<LedgerRoom>;
+  CATALOG_STORE: DurableObjectNamespace<CatalogStore>;
   // Service binding to this same Worker — required for the router's
   // fetch_priced_data calls to its own x402 seller routes. A same-zone
   // fetch() to a workers.dev URL does NOT loop back through the Worker's
@@ -35,4 +37,6 @@ export interface Env {
   PRIVY_SELLER_WALLET_ID: string;
   PRIVY_SELLER_WALLET_ADDRESS: string;
   ANTHROPIC_API_KEY: string;
+  APIFY_API_KEY: string;
+  TICKETMASTER_API_KEY: string;
 }
