@@ -35,10 +35,10 @@ const STATUS_META: Record<CardStatus, { label: string; hint: string; dot: string
   settled: {
     label: "Canceled",
     hint: "Rain cancels the scoped card after settlement",
-    dot: "bg-cf-neutral",
-    ring: "border-cf-hairline",
-    text: "text-cf-neutral",
-    glow: "bg-cf-neutral",
+    dot: "bg-cf-declined",
+    ring: "border-cf-declined/40",
+    text: "text-cf-declined",
+    glow: "bg-cf-declined",
   },
   refunded: {
     label: "Canceled · Refunded",
@@ -214,7 +214,7 @@ function CategoryCardFace({
             </div>
             <div className="flex justify-between text-cf-text-dim">
               <span>Card limit</span>
-              <span className="mono text-cf-text">{formatCents(card.capCents)}</span>
+              <span className="mono text-cf-text">{formatCents(categoryCapCents)}</span>
             </div>
             {receipt && (
               <div className="flex justify-between text-cf-text-dim">

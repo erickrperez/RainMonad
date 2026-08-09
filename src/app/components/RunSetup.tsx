@@ -18,6 +18,10 @@ export interface RunFormValues {
 interface Props {
   onRun: (values: RunFormValues) => void;
   submitting: boolean;
+  /** Called the moment voice input starts listening — used to auto-enable
+   * spoken responses too, since a presenter talking to the app almost
+   * certainly wants to hear it talk back. */
+  onVoiceInputUsed?: () => void;
 }
 
 interface SelectedCategory {
@@ -41,7 +45,7 @@ const DEFAULT_TASK = "Order lunch for the 6-person design review. Under $80. Not
  * original flat, category-unrestricted mode (findings doc §4.2/R4: an
  * empty categoryCaps array reproduces that exactly).
  */
-export function RunSetup({ onRun, submitting }: Props) {
+export function RunSetup({ onRun, submitting, onVoiceInputUsed }: Props) {
   const [taskDescription, setTaskDescription] = useState(DEFAULT_TASK);
   const [budgetDollars, setBudgetDollars] = useState("80");
   const [selected, setSelected] = useState<SelectedCategory[]>([{ mcc: 5812, label: "Dining", capDollars: "80" }]);
@@ -139,6 +143,7 @@ export function RunSetup({ onRun, submitting }: Props) {
   const startListeningForTask = (viaSpacebar: boolean) => {
     startedViaSpacebarRef.current = viaSpacebar;
     startListeningForTaskRaw();
+    onVoiceInputUsed?.();
   };
   useHoldToTalk(speechSupported, () => startListeningForTask(true), stopListeningForTask);
 

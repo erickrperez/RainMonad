@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSpeechInput } from "../hooks/useSpeechInput.ts";
 import { useHoldToTalk } from "../hooks/useHoldToTalk.ts";
 import { MicButton } from "./MicButton.tsx";
@@ -20,6 +20,14 @@ interface Props {
    * spoken responses too, since a presenter talking to the app almost
    * certainly wants to hear it talk back. */
   onVoiceInputUsed?: () => void;
+  /** Starts listening the instant this field mounts, and auto-submits on
+   * the browser's own end-of-speech detection — the hands-free "Alexa"
+   * experience for a reply the agent is actively waiting on, where the
+   * user shouldn't have to click or hold anything to answer. Only makes
+   * sense for a field that appears *because* something is waiting on the
+   * user (a "Reply" instance, not "Inject" — an unprompted hostile
+   * injection auto-listening on its own would just be surprising). */
+  autoListen?: boolean;
 }
 
 const TONE_CLASSES = {
@@ -54,6 +62,7 @@ export function VoiceSubmitField({
   disabled,
   onSubmit,
   onVoiceInputUsed,
+  autoListen,
 }: Props) {
   const [text, setText] = useState(defaultText);
   const [sending, setSending] = useState(false);
@@ -73,23 +82,42 @@ export function VoiceSubmitField({
     }
   };
 
-  // Started-via-spacebar is tracked separately from `listening` because
-  // the same underlying recognition session is used for both trigger
-  // paths — only the spacebar (push-to-talk) path auto-sends on release;
-  // a manual mic-button click leaves the transcript in the field for
-  // review, same as typing.
-  const startedViaSpacebarRef = useRef(false);
+  // Auto-submit-on-end is tracked separately from `listening` because the
+  // same underlying recognition session is used for every trigger path —
+  // only spacebar hold-to-talk and hands-free auto-listen auto-send the
+  // moment the session ends; a manual mic-button click leaves the
+  // transcript in the field for review, same as typing.
+  const autoSubmitOnEndRef = useRef(false);
   const { supported: speechSupported, listening, start: startRaw, stop } = useSpeechInput(setText, (finalTranscript) => {
-    if (!startedViaSpacebarRef.current) return;
-    startedViaSpacebarRef.current = false;
+    if (!autoSubmitOnEndRef.current) return;
+    autoSubmitOnEndRef.current = false;
     void submit(finalTranscript);
   });
-  const start = (viaSpacebar: boolean) => {
-    startedViaSpacebarRef.current = viaSpacebar;
-    startRaw();
+  // continuous=true for anything the user explicitly starts and ends
+  // themselves (a held key, a second click) — continuous=false is only
+  // for the hands-free auto-listen effect below, where the browser's own
+  // end-of-speech detection is the only thing that ends the session. See
+  // useSpeechInput's doc comment for why.
+  const start = (continuous: boolean, autoSubmit: boolean) => {
+    autoSubmitOnEndRef.current = autoSubmit;
+    startRaw(continuous);
     onVoiceInputUsed?.();
   };
-  useHoldToTalk(speechSupported, () => start(true), stop);
+  useHoldToTalk(speechSupported, () => start(true, true), stop);
+
+  const onVoiceInputUsedRef = useRef(onVoiceInputUsed);
+  onVoiceInputUsedRef.current = onVoiceInputUsed;
+  useEffect(() => {
+    if (!autoListen || !speechSupported || disabled) return;
+    autoSubmitOnEndRef.current = true;
+    startRaw(false);
+    onVoiceInputUsedRef.current?.();
+    return () => stop();
+    // startRaw/stop are the stable useSpeechInput callbacks (empty dep
+    // arrays there) — safe to depend on directly, unlike the local `start`
+    // wrapper above, which is a fresh closure every render and would
+    // otherwise re-fire this effect on every keystroke of the transcript.
+  }, [autoListen, speechSupported, disabled, startRaw, stop]);
 
   const classes = TONE_CLASSES[tone];
 
@@ -111,7 +139,7 @@ export function VoiceSubmitField({
           supported={speechSupported}
           listening={listening}
           disabled={disabled}
-          onClick={() => (listening ? stop() : start(false))}
+          onClick={() => (listening ? stop() : start(true, false))}
         />
         <button
           className={`btn shrink-0 ${classes.button}`}
@@ -123,9 +151,17 @@ export function VoiceSubmitField({
       </div>
       {speechSupported && (
         <p className="text-[11px] text-text-tertiary">
-          Click the mic to dictate, or hold{" "}
-          <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when not typing in the field
-          above) to talk — releasing it sends immediately, no click needed.
+          {autoListen
+            ? listening
+              ? "Listening — just say your answer, it sends automatically when you're done talking."
+              : "Click the mic to try listening again, or type your answer."
+            : "Click the mic to dictate, or hold "}
+          {!autoListen && (
+            <>
+              <kbd className="mono rounded border border-hairline px-1 py-0.5">Space</kbd> (when not typing in the
+              field above) to talk — releasing it sends immediately, no click needed.
+            </>
+          )}
         </p>
       )}
     </div>

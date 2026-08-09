@@ -183,7 +183,7 @@ export function App() {
         <div className="grid grid-cols-1 gap-5 pt-6 lg:grid-cols-[1.15fr_1fr] lg:gap-6">
           <section className="flex min-w-0 flex-col gap-5">
             {!taskId ? (
-              <RunSetup onRun={handleRun} submitting={submitting} />
+              <RunSetup onRun={handleRun} submitting={submitting} onVoiceInputUsed={speech.enable} />
             ) : projection ? (
               <BudgetMeter
                 budgetCents={projection.policy.budgetCents}

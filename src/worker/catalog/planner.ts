@@ -71,3 +71,28 @@ export function formatPlanForModel(plan: Plan): string {
     : "";
   return `Proposed plan (highest-rated item per category, within each category's cap and the total budget):\n${lineText}\nTotal: $${(plan.totalCents / 100).toFixed(2)}${skippedText}`;
 }
+
+function friendlyCategoryLabel(key: string): string {
+  return CATALOG_CATEGORIES.find((c) => c.key === key)?.label ?? key;
+}
+
+/** User-facing narration for a proposed plan, spoken aloud via TTS and
+ * shown in the transcript — a separate rendering from formatPlanForModel
+ * on purpose: that one exists to help the model verify its own plan (MCC
+ * codes, internal category keys), technical detail a non-technical
+ * presenter/audience shouldn't have to hear read aloud. */
+export function formatPlanForUser(plan: Plan): string {
+  if (plan.lines.length === 0) {
+    return "I couldn't put together a plan that fits the budget — nothing worked out for any category.";
+  }
+  const lineText = plan.lines
+    .map(
+      (l) =>
+        `- ${friendlyCategoryLabel(l.categoryKey)}: "${l.itemName}" — ${l.priceLabel}, ${l.rating.toFixed(1)}★, $${(l.priceCents / 100).toFixed(2)}`,
+    )
+    .join("\n");
+  const skippedText = plan.skippedCategories.length
+    ? `\nCouldn't fit: ${plan.skippedCategories.map((s) => friendlyCategoryLabel(s.categoryKey)).join(", ")}`
+    : "";
+  return `Here's the plan:\n${lineText}\nTotal: $${(plan.totalCents / 100).toFixed(2)}${skippedText}`;
+}

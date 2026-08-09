@@ -65,6 +65,7 @@
   --color-cf-success: #34d399;
   --color-cf-neutral: #6b7891;
   --color-cf-refunded: #8b90f0;
+  --color-cf-declined: #f2555c;
 
   /* Radii — softer than 8-12px baseline for a more premium hand */
   --radius-sm: 0.5rem;

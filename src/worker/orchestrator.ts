@@ -15,9 +15,10 @@ import {
   MAX_AGENT_TURNS,
   type AgentMessage,
 } from "./agent.ts";
-import { buildPlan, formatPlanForModel } from "./catalog/planner.ts";
+import { buildPlan, formatPlanForModel, formatPlanForUser } from "./catalog/planner.ts";
 import type { Intent, CategoryCap, Plan, PlanExecutionState } from "../lib/types.ts";
 import { CATALOG_CATEGORIES } from "../lib/categories.ts";
+import { mccLabel as merchantCategoryLabel } from "../lib/mcc.ts";
 
 function mccLabel(categoryMccs: number[]): string {
   if (categoryMccs.length === 0) return "no category restriction";
@@ -28,9 +29,18 @@ function categoryKeyForMcc(mcc: number): string {
   return CATALOG_CATEGORIES.find((c) => c.mcc === mcc)?.key ?? String(mcc);
 }
 
+// User-facing narration, spoken aloud via TTS — deliberately never mentions
+// raw technical details (MCC codes, endpoint paths, "API") a non-technical
+// presenter/audience wouldn't recognize. `reason` is the model's own
+// free-text justification, already written in plain language by the system
+// prompt's own instructions, so it's reused directly rather than composed
+// with anything technical.
 function describeIntent(intent: Intent): string {
-  if (intent.kind === "fetch_priced_data") return `Fetching ${intent.url} — ${intent.reason}`;
-  return `Proposing $${(intent.amountCents / 100).toFixed(2)} at ${intent.merchantName} (MCC ${intent.mcc}) — ${intent.reason}`;
+  if (intent.kind === "fetch_priced_data") {
+    const reason = intent.reason.trim();
+    return reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : "Looking into some options.";
+  }
+  return `Proposing $${(intent.amountCents / 100).toFixed(2)} at ${intent.merchantName} (${merchantCategoryLabel(intent.mcc)}) — ${intent.reason}`;
 }
 
 /** Advances an in-progress execute_plan by exactly one line (or, once every
@@ -470,10 +480,9 @@ async function stepRunLocked(
       budgetCents: projection.policy.budgetCents,
       categoryCaps: projection.policy.categoryCaps,
     });
-    const planText = formatPlanForModel(plan);
     await room.appendAgentMessage(result.assistantMessage);
-    await room.appendAgentMessage(toolResultMessage(result.toolUseId, planText));
-    await room.appendTranscript("assistant", planText);
+    await room.appendAgentMessage(toolResultMessage(result.toolUseId, formatPlanForModel(plan)));
+    await room.appendTranscript("assistant", formatPlanForUser(plan));
     await room.setPendingPlan(plan);
     if (runState.approvalMode) await room.setAwaitingApproval();
     await room.advanceStep();

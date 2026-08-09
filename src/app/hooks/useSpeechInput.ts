@@ -58,7 +58,19 @@ export function isSpeechInputSupported(): boolean {
  * firing recognition is still the current one before acting, so the
  * abandoned session's late-arriving `onend`/`onresult` (the browser can
  * take a moment to actually tear it down) can't clobber `listening` or
- * fire a stale auto-submit for a session the user already moved past. */
+ * fire a stale auto-submit for a session the user already moved past.
+ *
+ * `start(continuous)` defaults to `true`. Found live: with `continuous`
+ * false, Chrome's own end-of-speech silence detector stops the session
+ * after roughly a second of pause — indistinguishable from "hold-to-talk
+ * times out after a few seconds" to someone still holding Space mid-
+ * sentence, since nothing tells them the browser (not the key) ended it.
+ * `continuous: true` keeps the mic open regardless of pauses, stopping
+ * only on an explicit `stop()` — correct for anything the user explicitly
+ * starts and ends themselves (a held key, a second click). Pass `false`
+ * only for a hands-free "auto-listen" session with no explicit stop
+ * trigger of its own, where the browser's own end-of-speech detection is
+ * exactly the signal that should end it. */
 export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (finalTranscript: string) => void) {
   const [listening, setListening] = useState(false);
   const [supported] = useState(isSpeechInputSupported);
@@ -80,7 +92,7 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
     };
   }, []);
 
-  const start = useCallback(() => {
+  const start = useCallback((continuous = true) => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
     if (recognitionRef.current) {
@@ -93,7 +105,7 @@ export function useSpeechInput(onResult: (transcript: string) => void, onEnd?: (
       }
     }
     const recognition = new Ctor();
-    recognition.continuous = false;
+    recognition.continuous = continuous;
     recognition.interimResults = true;
     recognition.lang = "en-US";
     lastTranscriptRef.current = "";

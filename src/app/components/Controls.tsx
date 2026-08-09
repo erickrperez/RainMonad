@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { VoiceSubmitField } from "./VoiceSubmitField.tsx";
+import { useSpeechInput } from "../hooks/useSpeechInput.ts";
+import { MicButton } from "./MicButton.tsx";
 
 interface Props {
   hasActiveRun: boolean;
@@ -89,10 +91,18 @@ export function Controls({
       <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-5 py-4 sm:px-6 lg:px-8">
         {awaitingUserInput && (
           <div className="flex items-center gap-2 rounded-lg border border-brand/40 bg-brand/[0.08] px-3.5 py-2 text-xs font-medium text-text-primary">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-            {awaitingApproval
-              ? "Waiting for your approval before this proceeds."
-              : "Waiting for your reply to the agent's question below."}
+            {awaitingApproval ? (
+              <ApprovalVoicePrompt
+                active={!approving}
+                onApprove={handleApprove}
+                onVoiceInputUsed={onVoiceInputUsed}
+              />
+            ) : (
+              <>
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+                Waiting for your reply to the agent's question below.
+              </>
+            )}
           </div>
         )}
 
@@ -139,6 +149,7 @@ export function Controls({
                 disabled={finished}
                 onSubmit={onInject}
                 onVoiceInputUsed={onVoiceInputUsed}
+                autoListen
               />
             ) : (
               <VoiceSubmitField
@@ -158,5 +169,55 @@ export function Controls({
         )}
       </div>
     </div>
+  );
+}
+
+const AFFIRMATIVE = /\b(approve[d]?|confirm(ed)?|yes|yeah|yep|yup|go ahead|do it|sounds good|proceed|okay|ok)\b/i;
+
+/** Hands-free "Alexa" approval: listens the moment a plan/purchase needs
+ * approval, and clicks Approve itself if what it heard sounds like a
+ * genuine yes — rather than treating any speech at all as approval, which
+ * would risk an irreversible on-chain purchase firing off of ambient noise
+ * or an unrelated remark in the room. Falls silent (no auto-approve) on
+ * anything that doesn't match; the manual Approve button and the mic's own
+ * click-to-retry stay available either way. */
+function ApprovalVoicePrompt({
+  active,
+  onApprove,
+  onVoiceInputUsed,
+}: {
+  active: boolean;
+  onApprove: () => void;
+  onVoiceInputUsed?: () => void;
+}) {
+  const [heard, setHeard] = useState("");
+  const { supported, listening, start, stop } = useSpeechInput(setHeard, (finalTranscript) => {
+    if (AFFIRMATIVE.test(finalTranscript)) onApprove();
+  });
+
+  useEffect(() => {
+    if (!active || !supported) return;
+    setHeard("");
+    start(false); // hands-free — ends on the browser's own end-of-speech detection
+    onVoiceInputUsed?.();
+    return () => stop();
+    // start/stop are useSpeechInput's own stable callbacks (empty dep
+    // arrays there), safe to depend on directly.
+  }, [active, supported, start, stop, onVoiceInputUsed]);
+
+  if (!supported) return <>Waiting for your approval before this proceeds.</>;
+
+  return (
+    <>
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full bg-brand ${listening ? "animate-pulse" : ""}`} />
+      <span className="flex-1">
+        {listening
+          ? heard
+            ? `Heard: "${heard}"`
+            : `Waiting for your approval — say "approve" to confirm.`
+          : `Waiting for your approval before this proceeds.`}
+      </span>
+      <MicButton supported={supported} listening={listening} onClick={() => (listening ? stop() : start(false))} />
+    </>
   );
 }
