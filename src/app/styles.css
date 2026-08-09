@@ -1,19 +1,128 @@
-@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap");
+@import "tailwindcss";
 
-:root {
-  --ink: #0d1117;
-  --surface: #161b24;
-  --hairline: #242c38;
-  --text-primary: #e8eef6;
-  --text-muted: #8a97a8;
-  --rail-x402: #4cc9e0;
-  --rail-card: #f0a93b;
-  --declined: #e5484d;
-  --refunded: #7c8ff0;
-
+/* ============================================================
+   DESIGN TOKENS — Ledgerline enterprise system
+   Light + dark, toggled via [data-theme] on <html> (see
+   index.html's inline bootstrap script + hooks/useTheme.ts —
+   default is dark, matching a dim-room presenter console, but
+   fully overridable and persisted per browser).
+   Depth is built from layered surface tone + inset highlight,
+   never drop shadows (flat/hairline visual language, PRD-locked).
+   Rail semantics (x402/card/declined/refunded) are reserved for
+   their literal on-chain meaning; a separate neutral --color-brand
+   token drives primary actions, focus rings, and generic
+   "selected" UI state — enterprise systems don't recolor a button
+   with a data-series color.
+   ============================================================ */
+@theme {
   --font-display: "Instrument Sans", system-ui, sans-serif;
   --font-body: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Surfaces — 4-step elevation scale (dark defaults) */
+  --color-ink: #0a0e15;
+  --color-surface: #111826;
+  --color-surface-raised: #161f2e;
+  --color-surface-overlay: #1c2739;
+  --color-hairline: #232e40;
+  --color-hairline-strong: #34435a;
+
+  /* Text (dark defaults) */
+  --color-text-primary: #f3f6fb;
+  --color-text-secondary: #a7b3c6;
+  --color-text-tertiary: #6b7891;
+
+  /* Neutral brand/interactive accent — flips contrast with theme,
+     never reused for rail semantics. Primary buttons, focus rings,
+     generic "selected" state, the brand mark. */
+  --color-brand: #eef2f8;
+  --color-brand-contrast: #0a0e15;
+
+  /* Semantic rails — bright (fills/text) + deep (gradient anchor).
+     Dark defaults; light mode deepens these for AA contrast on
+     white rather than reusing the same vivid values (see below). */
+  --color-x402: #22d3ee;
+  --color-x402-deep: #0891b2;
+  --color-card: #f0a83c;
+  --color-card-deep: #b8730f;
+  --color-declined: #f2555c;
+  --color-declined-deep: #c21f2c;
+  --color-refunded: #8b90f0;
+  --color-refunded-deep: #5a5fcf;
+  --color-success: #34d399;
+
+  /* Fixed card-face tokens — deliberately NOT redefined under
+     [data-theme="light"]. A virtual card renders as rich dark card
+     art in real banking apps regardless of the host app's theme;
+     these keep the card face legible and consistent either way. */
+  --color-cf-bg-1: #1c2739;
+  --color-cf-bg-2: #161f2e;
+  --color-cf-bg-3: #0a0e15;
+  --color-cf-hairline: #34435a;
+  --color-cf-text: #f3f6fb;
+  --color-cf-text-dim: #6b7891;
+  --color-cf-success: #34d399;
+  --color-cf-neutral: #6b7891;
+  --color-cf-refunded: #8b90f0;
+
+  /* Radii — softer than 8-12px baseline for a more premium hand */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+
+  /* Elevation via inset highlight, not shadow (dark defaults) */
+  --shadow-panel: inset 0 1px 0 0 rgb(255 255 255 / 0.04);
+  --shadow-panel-raised: inset 0 1px 0 0 rgb(255 255 255 / 0.06);
+
+  /* Glow accents reference the live semantic color via color-mix so
+     they re-tint automatically on theme change — kept deliberately
+     subtle (small radius, low tint %) rather than a neon halo. */
+  --shadow-glow-x402: 0 0 14px -4px color-mix(in oklch, var(--color-x402) 55%, transparent);
+  --shadow-glow-card: 0 0 14px -4px color-mix(in oklch, var(--color-card) 50%, transparent);
+  --shadow-glow-declined: 0 0 12px -3px color-mix(in oklch, var(--color-declined) 60%, transparent);
+  --shadow-glow-refunded: 0 0 12px -3px color-mix(in oklch, var(--color-refunded) 50%, transparent);
+
+  --ease-premium: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ------------------------------------------------------------
+   Light mode — explicit toggle only (no system-preference media
+   query): this is a presenter-controlled console, not a general
+   audience surface, so the operator's choice is the only signal.
+   ------------------------------------------------------------ */
+[data-theme="light"] {
+  --color-ink: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-surface-raised: #f7f8fa;
+  --color-surface-overlay: #eef0f3;
+  --color-hairline: #e3e6eb;
+  --color-hairline-strong: #c9ced8;
+
+  --color-text-primary: #14171c;
+  --color-text-secondary: #565f6d;
+  --color-text-tertiary: #838c99;
+
+  --color-brand: #14171c;
+  --color-brand-contrast: #ffffff;
+
+  /* Deepened for AA contrast on white — a data-viz fill that reads
+     as "vivid neon" on near-black reads as "washed out" on white,
+     so these are genuinely different colors per mode, not just a
+     background swap. */
+  --color-x402: #0e7490;
+  --color-x402-deep: #155e75;
+  --color-card: #a1620d;
+  --color-card-deep: #78450a;
+  --color-declined: #d92d3a;
+  --color-declined-deep: #a3121d;
+  --color-refunded: #4f46e5;
+  --color-refunded-deep: #3730a3;
+  --color-success: #047857;
+
+  --shadow-panel: none;
+  --shadow-panel-raised: inset 0 1px 0 0 rgb(0 0 0 / 0.02);
 }
 
 * {
@@ -22,12 +131,15 @@
 
 html,
 body {
-  background: var(--ink);
-  color: var(--text-primary);
+  background: var(--color-ink);
+  color: var(--color-text-primary);
   margin: 0;
   font-family: var(--font-body);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
+  transition:
+    background-color 200ms var(--ease-premium),
+    color 200ms var(--ease-premium);
 }
 
 #root {
@@ -45,9 +157,33 @@ button {
 }
 
 button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--rail-x402);
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-brand);
   outline-offset: 2px;
+  border-radius: 4px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brand) 30%, transparent);
+}
+
+/* Slim, unobtrusive scrollbars for the transcript/receipt panes */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hairline-strong) transparent;
+}
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: var(--color-hairline-strong);
+  border-radius: 999px;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -57,593 +193,132 @@ a:focus-visible {
   }
 }
 
-/* --- Layout --- */
+/* ============================================================
+   Component-level CSS — the handful of effects Tailwind
+   utilities alone can't express cleanly (keyframes, textures).
+   ============================================================ */
 
-.app {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 0 24px 24px;
+@keyframes tick-arrive {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: translate(-50%, -50%) scale(1.35);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+.tick-arrive {
+  animation: tick-arrive 0.5s var(--ease-premium);
 }
 
-.app-body {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  gap: 24px;
-  flex: 1;
-  min-height: 0;
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+.shimmer-sweep {
+  animation: shimmer-sweep 2.6s ease-in-out infinite;
 }
 
-.app-left,
-.app-right {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-width: 0;
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.fade-up {
+  animation: fade-up 0.35s var(--ease-premium) both;
 }
 
-@media (max-width: 900px) {
-  .app-body {
-    grid-template-columns: 1fr;
+@layer components {
+  .panel {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-panel);
+  }
+  .panel-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-text-tertiary);
+  }
+  .field-input {
+    background-color: var(--color-ink);
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-md);
+    color: var(--color-text-primary);
+    font-family: var(--font-body);
+    font-size: 0.875rem;
+    padding: 0.625rem 0.75rem;
+    width: 100%;
+    transition: border-color 160ms var(--ease-premium);
+  }
+  .field-input:hover {
+    border-color: var(--color-hairline-strong);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    font-family: var(--font-body);
+    font-size: 0.875rem;
+    font-weight: 600;
+    padding: 0.75rem 1.25rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-hairline);
+    background-color: var(--color-surface-raised);
+    color: var(--color-text-primary);
+    transition:
+      border-color 160ms var(--ease-premium),
+      background-color 160ms var(--ease-premium),
+      filter 160ms var(--ease-premium);
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--color-hairline-strong);
+    background-color: var(--color-surface-overlay);
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .btn--primary {
+    background-color: var(--color-brand);
+    border-color: var(--color-brand);
+    color: var(--color-brand-contrast);
+  }
+  .btn--primary:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
 }
 
-/* --- Header --- */
-
-.policy-header {
-  padding: 24px 0;
-  border-bottom: 1px solid var(--hairline);
-  margin-bottom: 24px;
-}
-
-.brand {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 22px;
-  letter-spacing: 0.04em;
-  margin-bottom: 6px;
-}
-
-.policy-meta {
-  color: var(--text-muted);
-  font-size: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.policy-meta a {
-  color: var(--text-muted);
-  text-decoration: none;
-}
-
-.policy-meta a:hover {
-  color: var(--text-primary);
-}
-
-.policy-meta-sep {
-  opacity: 0.4;
-}
-
-/* --- Panels --- */
-
-.panel-title {
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: 15px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  margin: 0 0 12px;
-}
-
-.empty-hint {
-  color: var(--text-muted);
-  font-size: 14px;
-}
-
-/* --- Budget meter (signature element) --- */
-
-.budget-meter {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 24px;
-}
-
-.budget-meter-track {
-  position: relative;
-  height: 20px;
-  background: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  overflow: visible;
-}
-
-.budget-meter-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  transition: width 0.4s ease;
-}
-
-.budget-meter-fill--x402 {
-  left: 0;
-  background: var(--rail-x402);
-  border-radius: 9px 0 0 9px;
-}
-
-.budget-meter-fill--card {
-  right: 0;
-  background: var(--rail-card);
-  border-radius: 0 9px 9px 0;
-}
-
-.budget-meter-tick {
-  position: absolute;
-  top: -8px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 2px solid var(--declined);
-  background: var(--ink);
-  transform: translateX(-50%);
-}
-
-.budget-meter-labels {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 14px;
-  font-size: 14px;
-}
-
-.budget-meter-label--x402 {
-  color: var(--rail-x402);
-}
-
-.budget-meter-label--card {
-  color: var(--rail-card);
-}
-
-.budget-meter-label--remaining {
-  color: var(--text-primary);
-  font-weight: 600;
-  font-size: 18px;
-}
-
-.budget-meter--empty .budget-meter-track {
-  opacity: 0.4;
-}
-
-.budget-meter--empty {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 24px;
-}
-
-.budget-meter--empty .empty-hint {
-  margin-top: 14px;
-  margin-bottom: 0;
-}
-
-/* --- Transcript --- */
-
-.transcript {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 20px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.transcript-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.transcript-entry {
-  display: flex;
-  gap: 10px;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.transcript-role {
-  flex: 0 0 auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  padding-top: 2px;
-}
-
-.transcript-entry--user .transcript-role {
-  color: var(--declined);
-}
-
-.transcript-entry--user .transcript-text {
-  color: var(--declined);
-}
-
-/* --- Receipt feed --- */
-
-.receipt-feed {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 20px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.receipt-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.receipt {
-  border: 1px solid var(--hairline);
-  border-left-width: 3px;
-  border-radius: 8px;
-  padding: 12px 14px;
-}
-
-.receipt--settled {
-  border-left-color: var(--rail-card);
-}
-
-.receipt--declined {
-  border-left-color: var(--declined);
-}
-
-.receipt--refunded {
-  border-left-color: var(--refunded);
-}
-
-.receipt-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.receipt-row--sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.receipt-rail-tag {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 4px;
-  letter-spacing: 0.04em;
-}
-
-.receipt-rail-tag--x402 {
-  background: color-mix(in srgb, var(--rail-x402) 18%, transparent);
-  color: var(--rail-x402);
-}
-
-.receipt-rail-tag--card {
-  background: color-mix(in srgb, var(--rail-card) 18%, transparent);
-  color: var(--rail-card);
-}
-
-.receipt-outcome {
-  flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.receipt--declined .receipt-outcome {
-  color: var(--declined);
-}
-
-.receipt--refunded .receipt-outcome {
-  color: var(--refunded);
-}
-
-.receipt-amount {
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.receipt-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.receipt-link {
-  color: var(--text-muted);
-  text-decoration: none;
-  flex: 0 0 auto;
-}
-
-.receipt-link:hover {
-  color: var(--text-primary);
-}
-
-.receipt-refund-btn {
-  margin-top: 8px;
-  background: none;
-  border: 1px solid var(--hairline);
-  color: var(--text-muted);
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 6px;
-}
-
-.receipt-refund-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--refunded);
-}
-
-/* --- Run setup form --- */
-
-.run-setup {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field-row {
-  display: flex;
-  gap: 16px;
-}
-
-.field-row .field {
-  flex: 1;
-}
-
-.field-label {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.field-input {
-  background: var(--ink);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  color: var(--text-primary);
-  font-family: var(--font-body);
-  font-size: 14px;
-  padding: 10px 12px;
-  width: 100%;
-}
-
-.field-input:focus-visible {
-  outline: 2px solid var(--rail-x402);
-  outline-offset: 1px;
-}
-
-.field-input--sm {
-  width: 120px;
-}
-
-.mcc-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.mcc-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--hairline);
-  color: var(--text-muted);
-}
-
-.mcc-chip--active {
-  border-color: var(--rail-card);
-  color: var(--text-primary);
-}
-
-.mcc-custom {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.mode-toggle {
-  display: flex;
-  gap: 12px;
-}
-
-.mode-option {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 10px 12px;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.mode-option--active {
-  border-color: var(--rail-x402);
-}
-
-.mode-option span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mode-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.btn--sm {
-  font-size: 13px;
-  padding: 8px 12px;
-}
-
-/* --- Card panel --- */
-
-.card-panel {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 20px;
-}
-
-.card-visual {
-  background: linear-gradient(135deg, #1c2534, #10151f);
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.card-visual-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-}
-
-.card-visual-row--sub {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.card-visual-network {
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--rail-card);
-}
-
-.card-visual-status {
-  color: var(--text-muted);
-}
-
-.card-visual-number {
-  font-size: 18px;
-  letter-spacing: 0.06em;
-}
-
-/* --- Step error banner --- */
-
-.step-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 20px;
-  padding: 12px 16px;
-  border: 1px solid var(--declined);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--declined) 12%, transparent);
-  color: var(--text-primary);
-  font-size: 14px;
-}
-
-/* --- Controls --- */
-
-.controls {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 20px;
-  margin-top: 20px;
-  border-top: 1px solid var(--hairline);
-}
-
-.controls-row {
-  display: flex;
-  gap: 12px;
-}
-
-.controls-row--inject {
-  align-items: center;
-}
-
-.controls-status {
-  align-self: center;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.controls-row--inject .field-input {
-  flex: 1;
-}
-
-.controls-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.btn {
-  font-size: 15px;
-  font-weight: 600;
-  padding: 12px 24px;
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-  color: var(--text-primary);
-}
-
-.btn:hover:not(:disabled) {
-  border-color: var(--text-muted);
-}
-
-.btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.btn--primary {
-  background: var(--rail-x402);
-  border-color: var(--rail-x402);
-  color: var(--ink);
-}
-
-.btn--primary:hover:not(:disabled) {
-  filter: brightness(1.1);
+/* Card face: faint diagonal mesh + grain-like texture — the card is
+   always the fixed dark cf-* palette, so a light sheen overlay reads
+   correctly in both app themes. */
+.card-face-texture {
+  background-image:
+    radial-gradient(120% 140% at 8% 0%, rgb(255 255 255 / 0.07), transparent 55%),
+    radial-gradient(100% 120% at 100% 100%, rgb(255 255 255 / 0.04), transparent 60%),
+    repeating-linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.015) 0px,
+      rgb(255 255 255 / 0.015) 1px,
+      transparent 1px,
+      transparent 3px
+    );
 }

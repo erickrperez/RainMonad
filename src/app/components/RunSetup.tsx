@@ -61,22 +61,22 @@ export function RunSetup({ onRun, submitting }: Props) {
   };
 
   return (
-    <form className="run-setup" onSubmit={handleSubmit}>
+    <form className="panel flex flex-col gap-6 p-6 sm:p-7" onSubmit={handleSubmit}>
       <h2 className="panel-title">New run</h2>
 
-      <label className="field">
-        <span className="field-label">Task</span>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Task</span>
         <textarea
-          className="field-input"
+          className="field-input resize-none"
           value={taskDescription}
           onChange={(e) => setTaskDescription(e.target.value)}
           rows={2}
         />
       </label>
 
-      <div className="field-row">
-        <label className="field">
-          <span className="field-label">Budget (USD)</span>
+      <div className="flex gap-4">
+        <label className="flex flex-1 flex-col gap-1.5">
+          <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Budget (USD)</span>
           <input
             className="field-input"
             type="number"
@@ -87,8 +87,8 @@ export function RunSetup({ onRun, submitting }: Props) {
           />
         </label>
 
-        <label className="field">
-          <span className="field-label">Expires in</span>
+        <label className="flex flex-1 flex-col gap-1.5">
+          <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Expires in</span>
           <select
             className="field-input"
             value={expiresInSeconds}
@@ -103,23 +103,38 @@ export function RunSetup({ onRun, submitting }: Props) {
         </label>
       </div>
 
-      <div className="field">
-        <span className="field-label">Allowed merchant categories</span>
-        <div className="mcc-options">
-          {MCC_OPTIONS.map((o) => (
-            <label key={o.mcc} className={`mcc-chip ${selectedMccs.includes(o.mcc) ? "mcc-chip--active" : ""}`}>
-              <input
-                type="checkbox"
-                checked={selectedMccs.includes(o.mcc)}
-                disabled={unrestricted}
-                onChange={() => toggleMcc(o.mcc)}
-              />
-              {o.mcc} · {o.label}
-            </label>
-          ))}
-          <span className="mcc-custom">
+      <div className="flex flex-col gap-2.5">
+        <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">
+          Allowed merchant categories
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {MCC_OPTIONS.map((o) => {
+            const active = selectedMccs.includes(o.mcc);
+            return (
+              <label
+                key={o.mcc}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  unrestricted
+                    ? "cursor-not-allowed border-hairline text-text-tertiary opacity-50"
+                    : active
+                      ? "border-brand/60 bg-brand/[0.08] text-text-primary"
+                      : "border-hairline text-text-secondary hover:border-hairline-strong"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={active}
+                  disabled={unrestricted}
+                  onChange={() => toggleMcc(o.mcc)}
+                />
+                {o.mcc} · {o.label}
+              </label>
+            );
+          })}
+          <span className="inline-flex items-center gap-1.5">
             <input
-              className="field-input field-input--sm"
+              className="field-input w-[112px] py-1.5 text-xs"
               type="text"
               inputMode="numeric"
               placeholder="custom MCC"
@@ -129,7 +144,7 @@ export function RunSetup({ onRun, submitting }: Props) {
             />
             <button
               type="button"
-              className="btn btn--sm"
+              className="btn px-2.5 py-1.5 text-xs"
               disabled={unrestricted || !customMcc}
               onClick={addCustomMcc}
             >
@@ -137,33 +152,58 @@ export function RunSetup({ onRun, submitting }: Props) {
             </button>
           </span>
         </div>
-        <label className="checkbox-label">
-          <input type="checkbox" checked={unrestricted} onChange={(e) => setUnrestricted(e.target.checked)} />
+        <label className="flex items-center gap-2 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-brand"
+            checked={unrestricted}
+            onChange={(e) => setUnrestricted(e.target.checked)}
+          />
           Unrestricted (any merchant category)
         </label>
       </div>
 
-      <div className="field">
-        <span className="field-label">Agent mode</span>
-        <div className="mode-toggle">
-          <label className={`mode-option ${demoMode ? "mode-option--active" : ""}`}>
-            <input type="radio" name="mode" checked={demoMode} onChange={() => setDemoMode(true)} />
-            <span>
+      <div className="flex flex-col gap-2.5">
+        <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">Agent mode</span>
+        <div className="flex gap-3">
+          <label
+            className={`flex flex-1 cursor-pointer flex-col gap-1 rounded-lg border p-3.5 transition-colors ${
+              demoMode ? "border-brand/60 bg-brand/[0.06]" : "border-hairline hover:border-hairline-strong"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
+              <input
+                type="radio"
+                name="mode"
+                className="h-3.5 w-3.5 accent-brand"
+                checked={demoMode}
+                onChange={() => setDemoMode(true)}
+              />
               Scripted demo
-              <span className="mode-hint">deterministic replay, no API key needed</span>
             </span>
+            <span className="pl-5.5 text-xs text-text-tertiary">deterministic replay, no API key needed</span>
           </label>
-          <label className={`mode-option ${!demoMode ? "mode-option--active" : ""}`}>
-            <input type="radio" name="mode" checked={!demoMode} onChange={() => setDemoMode(false)} />
-            <span>
+          <label
+            className={`flex flex-1 cursor-pointer flex-col gap-1 rounded-lg border p-3.5 transition-colors ${
+              !demoMode ? "border-brand/60 bg-brand/[0.06]" : "border-hairline hover:border-hairline-strong"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
+              <input
+                type="radio"
+                name="mode"
+                className="h-3.5 w-3.5 accent-brand"
+                checked={!demoMode}
+                onChange={() => setDemoMode(false)}
+              />
               Live agent
-              <span className="mode-hint">real Claude reasoning, real tool calls</span>
             </span>
+            <span className="pl-5.5 text-xs text-text-tertiary">real Claude reasoning, real tool calls</span>
           </label>
         </div>
       </div>
 
-      <button type="submit" className="btn btn--primary" disabled={submitting || !budgetValid || !mccValid}>
+      <button type="submit" className="btn btn--primary py-3.5 text-[15px]" disabled={submitting || !budgetValid || !mccValid}>
         {submitting ? "Committing policy on-chain…" : "Commit policy & run"}
       </button>
     </form>

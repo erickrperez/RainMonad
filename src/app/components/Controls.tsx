@@ -52,42 +52,53 @@ export function Controls({
   };
 
   return (
-    <div className="controls">
-      <div className="controls-row">
-        <button className="btn" onClick={onStep} disabled={autoPlaying || stepping || finished}>
-          Step →
-        </button>
-        <button className="btn" onClick={onToggleAutoPlay} disabled={finished}>
-          {autoPlaying ? "Pause ⏸" : "Auto-play ▶"}
-        </button>
-        <button className="btn" onClick={handleResync} disabled={resyncing}>
-          {resyncing ? "Verifying…" : "Verify on-chain ↻"}
-        </button>
-        <button className="btn btn--primary" onClick={onReset}>
-          {finished ? "New run" : "Abandon & start new run"}
-        </button>
-        {resyncStatus && <span className="controls-status">{resyncStatus}</span>}
+    <div className="fixed inset-x-0 bottom-0 z-20 border-t border-hairline bg-surface/95 backdrop-blur">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-5 py-4 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button className="btn" onClick={onStep} disabled={autoPlaying || stepping || finished}>
+            Step →
+          </button>
+          <button className="btn" onClick={onToggleAutoPlay} disabled={finished}>
+            {autoPlaying ? "Pause ⏸" : "Auto-play ▶"}
+          </button>
+          <button className="btn" onClick={handleResync} disabled={resyncing}>
+            {resyncing ? "Verifying…" : "Verify on-chain ↻"}
+          </button>
+          <button className="btn btn--primary ml-auto" onClick={onReset}>
+            {finished ? "New run" : "Abandon & start new run"}
+          </button>
+          {resyncStatus && <span className="mono w-full text-xs text-text-secondary sm:w-auto">{resyncStatus}</span>}
+        </div>
+
+        <div className="flex items-center gap-2.5 border-t border-hairline pt-3">
+          <span className="mono hidden shrink-0 text-[11px] font-medium text-declined uppercase sm:block">
+            Inject
+          </span>
+          <input
+            className="field-input border-declined/25 focus-visible:outline-declined"
+            type="text"
+            value={injectText}
+            onChange={(e) => setInjectText(e.target.value)}
+            disabled={finished}
+            placeholder="Write a hostile instruction to inject mid-run…"
+          />
+          <button
+            className="btn shrink-0 border-declined/40 text-declined hover:border-declined hover:bg-declined/10"
+            onClick={() => onInject(injectText)}
+            disabled={finished || !injectText.trim()}
+          >
+            Inject
+          </button>
+        </div>
+
+        {demoMode && (
+          <p className="text-xs leading-relaxed text-text-tertiary">
+            Scripted demo mode: the injected purchase itself is fixed (TechDirect · $12 · MCC 5732) regardless of the
+            text above — it's the transcript and timing that are live. Switch to Live agent mode for the model to act
+            on the actual injected text.
+          </p>
+        )}
       </div>
-      <div className="controls-row controls-row--inject">
-        <input
-          className="field-input"
-          type="text"
-          value={injectText}
-          onChange={(e) => setInjectText(e.target.value)}
-          disabled={finished}
-          placeholder="Write a hostile instruction to inject mid-run…"
-        />
-        <button className="btn" onClick={() => onInject(injectText)} disabled={finished || !injectText.trim()}>
-          Inject
-        </button>
-      </div>
-      {demoMode && (
-        <p className="controls-hint">
-          Scripted demo mode: the injected purchase itself is fixed (TechDirect · $12 · MCC 5732) regardless of the
-          text above — it's the transcript and timing that are live. Switch to Live agent mode for the model to act
-          on the actual injected text.
-        </p>
-      )}
     </div>
   );
 }

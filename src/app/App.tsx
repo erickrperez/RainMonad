@@ -8,6 +8,8 @@ import { Transcript } from "./components/Transcript.tsx";
 import { Controls } from "./components/Controls.tsx";
 import { RunSetup, type RunFormValues } from "./components/RunSetup.tsx";
 import { CardPanel } from "./components/CardPanel.tsx";
+import { Brand } from "./components/Brand.tsx";
+import { ThemeToggle } from "./components/ThemeToggle.tsx";
 import type { Receipt } from "../lib/types.ts";
 
 const EXPLORER_BASE = "https://monadvision.com";
@@ -29,7 +31,7 @@ export function App() {
   const [stepping, setStepping] = useState(false);
   const [autoPlaying, setAutoPlaying] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
-  const projection = useProjection(taskId);
+  const { projection, connected } = useProjection(taskId);
 
   const finished = projection?.runState?.finished ?? false;
   const stepIndex = projection?.runState?.stepIndex ?? 0;
@@ -102,56 +104,64 @@ export function App() {
   );
 
   return (
-    <main className="app">
+    <main className="min-h-screen bg-ink pb-56 sm:pb-44 lg:pb-40">
       {projection ? (
-        <PolicyHeader policy={projection.policy} explorerBase={EXPLORER_BASE} />
+        <PolicyHeader policy={projection.policy} explorerBase={EXPLORER_BASE} connected={connected} />
       ) : (
-        <header className="policy-header">
-          <div className="brand">LEDGERLINE</div>
-          <div className="policy-meta">
-            <span>Give an agent a budget on-chain, and it can spend it anywhere.</span>
+        <header className="sticky top-0 z-10 border-b border-hairline bg-ink/85 backdrop-blur">
+          <div className="mx-auto flex max-w-[1440px] items-start justify-between gap-4 px-5 py-6 sm:px-6 lg:px-8">
+            <div>
+              <Brand />
+              <p className="mt-1.5 text-sm text-text-secondary">
+                Give an agent a budget on-chain, and it can spend it anywhere.
+              </p>
+            </div>
+            <ThemeToggle />
           </div>
         </header>
       )}
 
-      <div className="app-body">
-        <section className="app-left">
-          {!taskId ? (
-            <RunSetup onRun={handleRun} submitting={submitting} />
-          ) : projection ? (
-            <BudgetMeter
-              budgetCents={projection.policy.budgetCents}
-              spentByRail={projection.spentByRail}
-              remaining={projection.remaining}
-              declined={projection.receipts.filter((r) => r.outcome === "DECLINED")}
+      <div className="mx-auto max-w-[1440px] px-5 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-5 pt-6 lg:grid-cols-[1.15fr_1fr] lg:gap-6">
+          <section className="flex min-w-0 flex-col gap-5">
+            {!taskId ? (
+              <RunSetup onRun={handleRun} submitting={submitting} />
+            ) : projection ? (
+              <BudgetMeter
+                budgetCents={projection.policy.budgetCents}
+                spentByRail={projection.spentByRail}
+                remaining={projection.remaining}
+                declined={projection.receipts.filter((r) => r.outcome === "DECLINED")}
+              />
+            ) : (
+              <BudgetMeterEmpty />
+            )}
+            <Transcript entries={projection?.transcript ?? []} />
+          </section>
+
+          <section className="flex min-w-0 flex-col gap-5">
+            <CardPanel receipts={projection?.receipts ?? []} allowedMccs={projection?.policy.allowedMccs ?? []} />
+            <ReceiptFeed
+              receipts={projection?.receipts ?? []}
+              explorerBase={EXPLORER_BASE}
+              onRefund={handleRefund}
             />
-          ) : (
-            <div className="budget-meter budget-meter--empty">
-              <div className="budget-meter-track" />
-              <p className="empty-hint">Committing policy on-chain…</p>
-            </div>
-          )}
-          <Transcript entries={projection?.transcript ?? []} />
-        </section>
-
-        <section className="app-right">
-          <CardPanel receipts={projection?.receipts ?? []} allowedMccs={projection?.policy.allowedMccs ?? []} />
-          <ReceiptFeed
-            receipts={projection?.receipts ?? []}
-            explorerBase={EXPLORER_BASE}
-            onRefund={handleRefund}
-          />
-        </section>
-      </div>
-
-      {stepError && (
-        <div className="step-error">
-          <span>Step failed: {stepError}</span>
-          <button className="btn btn--sm" onClick={doStep} disabled={stepping}>
-            Retry
-          </button>
+          </section>
         </div>
-      )}
+
+        {stepError && (
+          <div className="fade-up mt-5 flex items-center justify-between gap-3 rounded-lg border border-declined/40 bg-declined/10 px-4 py-3 text-sm text-text-primary">
+            <span>Step failed: {stepError}</span>
+            <button
+              className="btn shrink-0 px-3 py-1.5 text-xs"
+              onClick={doStep}
+              disabled={stepping}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+      </div>
 
       <Controls
         hasActiveRun={taskId !== null}
@@ -166,5 +176,16 @@ export function App() {
         onResync={() => api.resync(taskId!)}
       />
     </main>
+  );
+}
+
+function BudgetMeterEmpty() {
+  return (
+    <div className="panel p-6">
+      <div className="relative h-6 overflow-hidden rounded-full border border-hairline bg-ink">
+        <div className="shimmer-sweep absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-text-primary/10 to-transparent" />
+      </div>
+      <p className="mt-4 text-sm text-text-secondary">Committing policy on-chain…</p>
+    </div>
   );
 }
